@@ -135,6 +135,9 @@ public sealed class NginxWebServer(NginxSettings settings, OsSettings os, IComma
 
     private static bool IsPlainPath(string? p) => p is not null && p.StartsWith('/') && !p.Any(c => char.IsWhiteSpace(c) || c is ';' or '{' or '}' or '"' or '\'');
 
+    /// <summary>The account's private temp/session folder (home/tmp, mode 0700): no shared /tmp between customers.</summary>
+    private static string TmpOf(WebSiteSpec s) => PosixPath.Combine(PosixPath.Directory(PosixPath.Directory(s.DocumentRoot)!)!, "tmp");
+
     internal static string RenderPool(WebSiteSpec s, string socket, string webGroup) => $"""
         ; Managed by OpenHost. Manual changes are overwritten.
         [openhost-{s.SiteId}]
@@ -148,9 +151,12 @@ public sealed class NginxWebServer(NginxSettings settings, OsSettings os, IComma
         pm.max_children = 10
         pm.process_idle_timeout = 30s
         pm.max_requests = 500
-        php_admin_value[open_basedir] = {PosixPath.Directory(s.DocumentRoot)}/:/tmp/
-        php_admin_value[upload_tmp_dir] = /tmp
-        php_admin_value[disable_functions] = exec,passthru,shell_exec,system,proc_open,popen
+        php_admin_value[open_basedir] = {PosixPath.Directory(s.DocumentRoot)}/:{TmpOf(s)}/
+        php_admin_value[upload_tmp_dir] = {TmpOf(s)}
+        php_admin_value[sys_temp_dir] = {TmpOf(s)}
+        php_admin_value[session.save_path] = {TmpOf(s)}
+        php_admin_value[session.gc_probability] = 1
+        php_admin_value[disable_functions] = exec,passthru,shell_exec,system,proc_open,popen,pcntl_exec
         php_admin_flag[expose_php] = off
 
         """;

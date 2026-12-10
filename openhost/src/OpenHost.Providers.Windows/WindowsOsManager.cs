@@ -24,6 +24,11 @@ public sealed class WindowsOsManager(WinOsSettings settings, ICommandRunner run)
             $"if (-not (Get-LocalGroup -Name {PowerShell.Quote(systemUser)} -ErrorAction SilentlyContinue)) " +
             $"{{ New-LocalGroup -Name {PowerShell.Quote(systemUser)} -Description 'OpenHost hosting account' | Out-Null }}", ct);
         Directory.CreateDirectory(home);
+        // Root: only SYSTEM and Administrators. A root on another drive (D:\Hosting) would otherwise inherit
+        // "Users: create folders" from the drive. App pools and FTP users still pass through it thanks to
+        // the default "Bypass traverse checking" right.
+        await run.RunCheckedAsync(settings.Icacls, [settings.HostingRoot, "/inheritance:r", "/grant:r",
+            "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F"], ct: ct);
         // *S-1-5-18 = SYSTEM, *S-1-5-32-544 = Administrators (SIDs work on every display language).
         await run.RunCheckedAsync(settings.Icacls, [home, "/inheritance:r", "/grant:r",
             "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F", $"{systemUser}:(OI)(CI)M"], ct: ct);

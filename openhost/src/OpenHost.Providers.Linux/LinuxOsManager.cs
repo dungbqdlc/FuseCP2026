@@ -22,6 +22,13 @@ public sealed class LinuxOsManager(OsSettings settings, ICommandRunner run) : IO
         // Owner: the account; group: the web server (read-only); others: nothing.
         await run.RunCheckedAsync("chown", [$"{systemUser}:{settings.WebServerGroup}", home], ct: ct);
         await run.RunCheckedAsync("chmod", ["2750", home], ct: ct);
+        // Root: enterable but not listable, so accounts cannot see each other's names.
+        await run.RunCheckedAsync("chmod", ["0711", settings.HostingRoot], ct: ct);
+        // Private temp and PHP session folder (the PHP pool uses it instead of the shared /tmp).
+        var tmp = PosixPath.Combine(home, "tmp");
+        Directory.CreateDirectory(tmp);
+        await run.RunCheckedAsync("chown", [$"{systemUser}:{systemUser}", tmp], ct: ct);
+        await run.RunCheckedAsync("chmod", ["0700", tmp], ct: ct);
     }
 
     public async Task DeleteSystemUserAsync(string systemUser, CancellationToken ct)

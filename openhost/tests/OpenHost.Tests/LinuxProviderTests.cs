@@ -96,7 +96,9 @@ public class LinuxProviderTests : IDisposable
 
         var pool = NginxWebServer.RenderPool(Site(), "/run/php/x.sock", "www-data");
         Assert.Contains("user = oh0123456789ab", pool);
-        Assert.Contains("open_basedir] = /var/www/openhost/oh0123456789ab/example.vn/:/tmp/", pool);
+        Assert.Contains("open_basedir] = /var/www/openhost/oh0123456789ab/example.vn/:/var/www/openhost/oh0123456789ab/tmp/", pool);
+        Assert.Contains("session.save_path] = /var/www/openhost/oh0123456789ab/tmp", pool);
+        Assert.DoesNotContain(":/tmp/", pool);
     }
 
     [Fact]
