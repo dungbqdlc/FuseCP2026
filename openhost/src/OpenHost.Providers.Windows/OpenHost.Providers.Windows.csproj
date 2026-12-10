@@ -7,6 +7,9 @@
     <ProjectReference Include="..\OpenHost.Contracts\OpenHost.Contracts.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="Certes" />
+  </ItemGroup>
+  <ItemGroup>
     <InternalsVisibleTo Include="OpenHost.Tests" />
   </ItemGroup>
 </Project>

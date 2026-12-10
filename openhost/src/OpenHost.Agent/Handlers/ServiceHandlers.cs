@@ -39,7 +39,7 @@ public sealed class WebSiteApplyHandler(IOsManager os, IWebServer web, ICertific
         $"<!doctype html><meta charset=utf-8><title>{domain}</title><h1>{domain}</h1><p>Website is ready. Upload your files via FTP.</p>";
 }
 
-public sealed class WebSiteDeleteHandler(IOsManager os, IWebServer web) : IJobHandler
+public sealed class WebSiteDeleteHandler(IOsManager os, IWebServer web, ICertificateManager? certs = null) : IJobHandler
 {
     public string JobType => JobTypes.WebSiteDelete;
 
@@ -47,6 +47,7 @@ public sealed class WebSiteDeleteHandler(IOsManager os, IWebServer web) : IJobHa
     {
         var p = PayloadJson.Deserialize<WebSiteDelete>(payload);
         await web.DeleteSiteAsync(p.SiteId, p.SystemUser, ct);
+        (certs as ICertificateCleanup)?.Forget(p.SiteId);
         if (p.RemoveFiles)
         {
             var siteDir = Path.GetDirectoryName(web.DocumentRootFor(p.SystemUser, p.PrimaryDomain))!;

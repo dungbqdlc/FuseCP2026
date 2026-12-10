@@ -34,6 +34,8 @@ public static class Capabilities
 {
     /// <summary>The web server can run a WAF (ModSecurity) per site.</summary>
     public const string Waf = "waf";
+    /// <summary>The web server can redirect HTTP to HTTPS (nginx always; IIS with URL Rewrite).</summary>
+    public const string HttpsRedirect = "web.https.redirect";
     public static string Php(string version) => $"php:{version}";
 }
 

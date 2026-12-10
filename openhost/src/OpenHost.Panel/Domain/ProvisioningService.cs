@@ -143,7 +143,7 @@ public class ProvisioningService(PanelDbContext db, QuotaService quotas, JobServ
             db.ServiceItems.Add(new ServiceItem { PackageId = pkg.Id, ItemType = Quotas.WebDomains, Name = d, ParentItemId = site.Id, ServerId = server.Id, Status = ItemStatus.Active });
 
         // New names are not on the certificate yet: TLS stays on, but the next "Issue SSL" covers them.
-        var props = old with { Domains = domains, PhpVersion = php, Enabled = enabled, ForceHttps = forceHttps, Waf = waf };
+        var props = old with { Domains = domains, PhpVersion = php, Enabled = enabled, ForceHttps = forceHttps && CanRedirect(server), Waf = waf };
         site.PropertiesJson = ToJson(props);
         site.Status = ItemStatus.Provisioning;
         await SaveWithJobAsync(server, JobTypes.WebSiteApply, ApplyPayload(pkg, props), actor, site);
@@ -154,6 +154,7 @@ public class ProvisioningService(PanelDbContext db, QuotaService quotas, JobServ
     {
         var (pkg, site, server) = await LoadItemAsync(packageId, itemId, Quotas.WebSites);
         RequireCapability(server, JobTypes.WebSslIssue, "SSL certificates");
+        forceHttps = forceHttps && CanRedirect(server); // IIS without URL Rewrite serves both
         var props = Props<WebsiteProps>(site) with { Tls = true, ForceHttps = forceHttps, Enabled = true };
         site.PropertiesJson = ToJson(props);
         site.Status = ItemStatus.Provisioning;
@@ -191,6 +192,8 @@ public class ProvisioningService(PanelDbContext db, QuotaService quotas, JobServ
             throw new ProvisioningException("waf", $"Server {server.Name} does not offer a web application firewall.", 409);
         return waf;
     }
+
+    private static bool CanRedirect(Server server) => (server.Capabilities ?? "").Split(',').Contains(Capabilities.HttpsRedirect);
 
     private static void ValidatePhp(Server server, string? php)
     {

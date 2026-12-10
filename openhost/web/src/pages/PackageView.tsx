@@ -222,7 +222,7 @@ function WebsitesTab({ base, detail, reload, items }: TabProps<SiteProps>) {
               {!s.properties.tls && (
                 <Tooltip title={sslReady ? 'Cấp chứng chỉ Let\'s Encrypt miễn phí' : 'Máy chủ chưa bật Let\'s Encrypt'}>
                   <Button size="small" icon={<SafetyCertificateOutlined />} disabled={!sslReady || s.status !== 'Active'}
-                    onClick={() => run(() => post(`${base}/websites/${s.id}/ssl`, { forceHttps: true }), 'Đang cấp chứng chỉ SSL')}>SSL</Button>
+                    onClick={() => run(() => post(`${base}/websites/${s.id}/ssl`, { forceHttps: detail.features.includes('web.https.redirect') }), 'Đang cấp chứng chỉ SSL')}>SSL</Button>
                 </Tooltip>)}
               <Button size="small" icon={<EditOutlined />} disabled={s.status === 'Deleting'} onClick={() => {
                 setEditing(s)
@@ -268,7 +268,7 @@ function WebsitesTab({ base, detail, reload, items }: TabProps<SiteProps>) {
           <Form.Item name="phpVersion" label="Phiên bản PHP"><Select options={phpOptions} /></Form.Item>
           <Space size="large">
             <Form.Item name="enabled" label="Đang hoạt động" valuePropName="checked"><Switch /></Form.Item>
-            <Form.Item name="forceHttps" label="Bắt buộc HTTPS" valuePropName="checked"><Switch disabled={!editing?.properties.tls} /></Form.Item>
+            <Form.Item name="forceHttps" label="Bắt buộc HTTPS" valuePropName="checked"><Switch disabled={!editing?.properties.tls || !detail.features.includes('web.https.redirect')} /></Form.Item>
           </Space>
           {wafReady
             ? <Form.Item name="waf" label="Tường lửa WAF (ModSecurity + OWASP CRS)"

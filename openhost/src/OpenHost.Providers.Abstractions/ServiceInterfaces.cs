@@ -46,6 +46,12 @@ public interface ICertificateManager
     IssuedCertificate? Find(string siteId, string primaryDomain);
 }
 
+/// <summary>Certificate managers that keep per-site state (Windows) drop it when the site is deleted.</summary>
+public interface ICertificateCleanup
+{
+    void Forget(string siteId);
+}
+
 public interface IDatabaseServer
 {
     string Engine { get; }

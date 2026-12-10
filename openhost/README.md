@@ -107,9 +107,15 @@ Windows web + SQL Server:
 {
   "iis": { "enabled": true, "phpVersions": { "8.3": "C:\\PHP\\8.3\\php-cgi.exe" } },
   "msSql": { "enabled": true, "server": ".\\SQLEXPRESS" },
-  "iisFtp": { "enabled": true }
+  "iisFtp": { "enabled": true },
+  "letsEncrypt": { "enabled": true, "email": "admin@example.vn" }
 }
 ```
+
+Let's Encrypt on Windows is built into the agent (ACME, HTTP-01 through the site's folder): certificates go to
+`LocalMachine\WebHosting`, IIS gets an `https/*:443:<name>` binding per domain with SNI, and the agent renews
+certificates 30 days before expiry (`renewDaysBefore`, checked every `renewCheckHours`). Use `"staging": true` to
+test without hitting rate limits. "Force HTTPS" needs the IIS URL Rewrite module; without it the panel hides it.
 
 Windows needs these first: IIS with the CGI feature for PHP, the FTP Server role service, and `sqlcmd`.
 The agent service account must be sysadmin on SQL Server. FTP names are limited to 20 characters there,

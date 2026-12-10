@@ -277,4 +277,29 @@ public class ProvisioningTests : IClassFixture<PanelFactory>
         var kept = await WaitItemAsync(c, pkg.Id, site.Id, ItemStatus.Active);
         Assert.Equal("on", kept.Properties.GetProperty("waf").GetString());
     }
+
+    [Fact]
+    public async Task Force_https_is_kept_only_where_the_web_server_can_redirect()
+    {
+        var admin = await _f.LoginAsync();
+        var web = new RecordingHandler(JobTypes.WebSiteApply);
+        var ssl = new RecordingHandler(JobTypes.WebSslIssue);
+        // An IIS server without URL Rewrite: SSL yes, HTTP->HTTPS redirect no.
+        await using var agent = await TestAgent.StartAsync(_f, admin, "iis-noredirect", [web, ssl], []);
+        var plan = (await (await admin.PostAsJsonAsync("/api/plans", new CreatePlanRequest("plan-iis-ssl", agent.ServerId, [new(Quotas.WebSites, 1), new(Quotas.WebDomains, 2)]), Json.Options))
+            .Content.ReadFromJsonAsync<PlanDto>(Json.Options))!;
+        var cust = await _f.CreateUserAsync(admin, "cust-iis-ssl", UserRole.Customer);
+        var pkg = (await (await admin.PostAsJsonAsync("/api/packages", new CreatePackageRequest("pkg-iis-ssl", cust.Id, plan.Id), Json.Options))
+            .Content.ReadFromJsonAsync<PackageDto>(Json.Options))!;
+        var c = await _f.LoginAsync("cust-iis-ssl", "password-1234");
+        var site = (await (await c.PostAsJsonAsync($"/api/packages/{pkg.Id}/websites", new CreateWebsiteRequest("iis-ssl.vn", null, null), Json.Options))
+            .Content.ReadFromJsonAsync<ServiceItemDto>(Json.Options))!;
+        await WaitItemAsync(c, pkg.Id, site.Id, ItemStatus.Active);
+
+        Assert.Equal(HttpStatusCode.OK, (await c.PostAsJsonAsync($"/api/packages/{pkg.Id}/websites/{site.Id}/ssl", new IssueSslRequest(true), Json.Options)).StatusCode);
+        var item = await WaitItemAsync(c, pkg.Id, site.Id, ItemStatus.Active);
+        Assert.True(item.Properties.GetProperty("tls").GetBoolean());
+        Assert.False(item.Properties.GetProperty("forceHttps").GetBoolean());
+        Assert.False(JsonDocument.Parse(ssl.Payloads.Single()).RootElement.GetProperty("forceHttps").GetBoolean());
+    }
 }

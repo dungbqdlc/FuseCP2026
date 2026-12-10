@@ -46,12 +46,16 @@ public static class ProviderRegistration
             if (!s.Nginx.Enabled) return [];
             var caps = s.Nginx.PhpVersions.Select(v => $"php:{v}").ToList();
             if (s.Nginx.Waf.Enabled) caps.Add(Capabilities.Waf);
+            caps.Add(Capabilities.HttpsRedirect);
             return caps;
         }
         if (OperatingSystem.IsWindows())
         {
             var s = LoadWindowsSettings(dataDir);
-            return s.Iis.Enabled ? s.Iis.PhpVersions.Keys.Select(v => $"php:{v}") : [];
+            if (!s.Iis.Enabled) return [];
+            var caps = s.Iis.PhpVersions.Keys.Select(v => $"php:{v}").ToList();
+            if (File.Exists(s.Iis.UrlRewriteModule)) caps.Add(Capabilities.HttpsRedirect);
+            return caps;
         }
         return [];
     }
@@ -111,10 +115,18 @@ public static class ProviderRegistration
         var os = new WindowsOsManager(s.Os, run);
         if (s.Iis.Enabled)
         {
-            // No ACME client on Windows yet: SSL issuing is not offered, so the panel hides the SSL button.
             var web = new IisWebServer(s.Iis, os, run);
-            services.AddSingleton<IJobHandler>(new WebSiteApplyHandler(os, web));
-            services.AddSingleton<IJobHandler>(new WebSiteDeleteHandler(os, web));
+            WindowsCertificateManager? certs = null;
+            if (s.LetsEncrypt.Enabled)
+            {
+                s.LetsEncrypt.Store = s.Iis.CertificateStore;
+                certs = new WindowsCertificateManager(s.LetsEncrypt, new AcmeClient(s.LetsEncrypt), new LocalMachineCertStore(s.Iis.CertificateStore));
+                services.AddSingleton<IJobHandler>(new SslIssueHandler(os, web, certs));
+                // The agent renews Windows certificates itself (certbot's timer does it on Linux).
+                services.AddHostedService(sp => new CertificateRenewalService(certs, web, s.LetsEncrypt, sp.GetRequiredService<ILogger<CertificateRenewalService>>()));
+            }
+            services.AddSingleton<IJobHandler>(new WebSiteApplyHandler(os, web, certs));
+            services.AddSingleton<IJobHandler>(new WebSiteDeleteHandler(os, web, certs));
         }
         if (s.MsSql.Enabled)
             AddDatabaseHandlers(services, new MsSqlServer(s.MsSql, run), JobTypes.DbMsSqlCreate, JobTypes.DbMsSqlDelete, JobTypes.DbMsSqlPassword);

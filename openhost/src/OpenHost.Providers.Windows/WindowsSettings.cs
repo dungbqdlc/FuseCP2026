@@ -7,6 +7,8 @@ public sealed class WindowsSettings
     public IisSettings Iis { get; set; } = new();
     public MsSqlSettings MsSql { get; set; } = new();
     public IisFtpSettings IisFtp { get; set; } = new();
+    /// <summary>Let's Encrypt for IIS sites.</summary>
+    public AcmeSettings LetsEncrypt { get; set; } = new();
 }
 
 public sealed class WinOsSettings
@@ -26,6 +28,11 @@ public sealed class IisSettings
     public Dictionary<string, string> PhpVersions { get; set; } = new();
     /// <summary>"" (No Managed Code: static, PHP, ASP.NET Core) or "v4.0" for classic ASP.NET.</summary>
     public string ManagedRuntimeVersion { get; set; } = "";
+    public string Netsh { get; set; } = @"C:\Windows\System32\netsh.exe";
+    /// <summary>LocalMachine store the site certificates are in (same as letsEncrypt.store).</summary>
+    public string CertificateStore { get; set; } = "WebHosting";
+    /// <summary>IIS URL Rewrite module; when present, "force HTTPS" is offered.</summary>
+    public string UrlRewriteModule { get; set; } = @"C:\Windows\System32\inetsrv\rewrite.dll";
 }
 
 public sealed class MsSqlSettings

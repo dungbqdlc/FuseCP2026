@@ -155,4 +155,90 @@ public class WindowsProviderTests : IDisposable
         Assert.False(WinPath.IsInside(@"C:\h\oh012\a", @"C:\h\oh01"));
         Assert.False(WinPath.IsInside(@"C:\h\oh01\..\oh02", @"C:\h\oh01"));
     }
+
+    private const string Thumb = "0123456789ABCDEF0123456789ABCDEF01234567";
+
+    [Fact]
+    public async Task Iis_binds_the_certificate_per_host_name_with_sni()
+    {
+        // The site exists with an old https binding for a name that was dropped.
+        var run = new FakeRunner(null, (f, a, _) => a.Contains("/text:bindings") ? "http/*:80:example.vn,https/*:443:example.vn,https/*:443:old.example.vn" : "");
+        var (web, _) = Iis(run);
+        await web.ApplySiteAsync(Site(web) with { TlsCertificatePath = WindowsCertificateManager.CertPrefix + Thumb, ForceHttps = true }, CancellationToken.None);
+
+        var set = AppCmd(run, "set", "site");
+        Assert.Contains("/bindings:http/*:80:example.vn,http/*:80:www.example.vn,https/*:443:example.vn,https/*:443:www.example.vn", set);
+        Assert.Contains("/bindings.[protocol='https',bindingInformation='*:443:www.example.vn'].sslFlags:1", set);
+        var adds = run.Calls.Where(c => c.File.EndsWith("netsh.exe") && c.Args[1] == "add").ToList();
+        Assert.Equal(2, adds.Count);
+        Assert.Contains($"certhash={Thumb}", adds[0].Args);
+        Assert.Contains("certstorename=WebHosting", adds[0].Args);
+        Assert.Contains("hostnameport=www.example.vn:443", adds[1].Args);
+        // The dropped name's http.sys binding is removed.
+        Assert.Contains(run.Calls, c => c.File.EndsWith("netsh.exe") && c.Args.SequenceEqual(["http", "delete", "sslcert", "hostnameport=old.example.vn:443"]));
+        // ACME tokens (no extension) are served as text.
+        Assert.Contains("/+[fileExtension='.',mimeType='text/plain']", AppCmd(run, "set", "config"));
+        // No URL Rewrite installed in the test: no redirect rule, the site answers on both.
+        Assert.DoesNotContain(run.Calls, c => c.Args.Any(x => x.Contains("OpenHost-HTTPS")));
+        Assert.False(web.CanRedirectToHttps);
+    }
+
+    [Fact]
+    public async Task Iis_adds_the_https_redirect_when_url_rewrite_is_installed()
+    {
+        var rewrite = Path.Combine(_tmp, "rewrite.dll");
+        File.WriteAllText(rewrite, "");
+        var run = new FakeRunner();
+        var os = new WindowsOsManager(new WinOsSettings { HostingRoot = Root }, run);
+        var web = new IisWebServer(new IisSettings { Enabled = true, UrlRewriteModule = rewrite }, os, run);
+        await web.ApplySiteAsync(Site(web, php: null) with { TlsCertificatePath = WindowsCertificateManager.CertPrefix + Thumb, ForceHttps = true }, CancellationToken.None);
+        var cfg = AppCmd(run, "set", "config");
+        Assert.Contains("/+[name='OpenHost-HTTPS',stopProcessing='True']", cfg);
+        Assert.Contains("/[name='OpenHost-HTTPS'].action.url:https://{HTTP_HOST}/{R:1}", cfg);
+        Assert.Contains(cfg, a => a.Contains("acme-challenge") && a.Contains("negate='True'"));
+
+        // Without TLS the rule is only removed.
+        var run2 = new FakeRunner();
+        var web2 = new IisWebServer(new IisSettings { Enabled = true, UrlRewriteModule = rewrite }, new WindowsOsManager(new WinOsSettings { HostingRoot = Root }, run2), run2);
+        await web2.ApplySiteAsync(Site(web2, php: null) with { ForceHttps = true }, CancellationToken.None);
+        Assert.DoesNotContain("/+[name='OpenHost-HTTPS',stopProcessing='True']", AppCmd(run2, "set", "config"));
+        Assert.Contains("/-[name='OpenHost-HTTPS']", AppCmd(run2, "set", "config"));
+    }
+
+    [Fact]
+    public async Task Iis_delete_removes_http_sys_certificate_bindings()
+    {
+        var run = new FakeRunner(null, (f, a, _) => a.Contains("/text:bindings") ? "http/*:80:example.vn,https/*:443:example.vn" : "");
+        var (web, _) = Iis(run);
+        await web.DeleteSiteAsync(SiteId, User, CancellationToken.None);
+        Assert.Contains(run.Calls, c => c.File.EndsWith("netsh.exe") && c.Args.SequenceEqual(["http", "delete", "sslcert", "hostnameport=example.vn:443"]));
+    }
+
+    [Fact]
+    public async Task Certificate_state_is_found_only_while_the_certificate_is_in_the_store()
+    {
+        var store = new MemoryCertStore();
+        var settings = new AcmeSettings { DataDir = Path.Combine(_tmp, "acme") };
+        var certs = new WindowsCertificateManager(settings, new AcmeClient(settings), store);
+        Assert.Null(certs.Find(SiteId, "example.vn"));
+        Directory.CreateDirectory(Path.Combine(settings.DataDir, "sites"));
+        await File.WriteAllTextAsync(Path.Combine(settings.DataDir, "sites", SiteId + ".json"),
+            System.Text.Json.JsonSerializer.Serialize(new SiteCertificateState(SiteId, ["example.vn"], @"C:\x", Thumb, DateTimeOffset.UtcNow.AddDays(80))));
+        Assert.Null(certs.Find(SiteId, "example.vn"));
+        store.Thumbprints.Add(Thumb);
+        Assert.Equal(WindowsCertificateManager.CertPrefix + Thumb, certs.Find(SiteId, "example.vn")!.CertificatePath);
+        // Nothing is due for renewal 80 days ahead.
+        Assert.Equal(0, await certs.RenewDueAsync((_, _) => Task.CompletedTask, (_, e) => throw e, CancellationToken.None));
+        certs.Forget(SiteId);
+        Assert.Empty(store.Thumbprints);
+        Assert.Null(certs.LoadState(SiteId));
+    }
+
+    private sealed class MemoryCertStore : ICertStore
+    {
+        public HashSet<string> Thumbprints { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public bool Contains(string t) => Thumbprints.Contains(t);
+        public void Add(System.Security.Cryptography.X509Certificates.X509Certificate2 c, IEnumerable<System.Security.Cryptography.X509Certificates.X509Certificate2> i) => Thumbprints.Add(c.Thumbprint);
+        public void Remove(string t) => Thumbprints.Remove(t);
+    }
 }

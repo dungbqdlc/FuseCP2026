@@ -21,6 +21,17 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
+      - name: Start Pebble (Let's Encrypt test CA) for the ACME test
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y -q pebble
+          mkdir -p /tmp/pebble && cd /tmp/pebble
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout key.pem -out cert.pem -days 7 -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost,IP:127.0.0.1"
+          echo '{"pebble":{"listenAddress":"127.0.0.1:14000","managementListenAddress":"127.0.0.1:15000","certificate":"/tmp/pebble/cert.pem","privateKey":"/tmp/pebble/key.pem","httpPort":5002,"tlsPort":5001,"ocspResponderURL":"","externalAccountBindingRequired":false}}' > config.json
+          nohup pebble-challtestsrv -defaultIPv4 127.0.0.1 -defaultIPv6 "" -http01 "" -https01 "" -tlsalpn01 "" -dns01 127.0.0.1:8053 -management 127.0.0.1:8055 > cts.log 2>&1 &
+          PEBBLE_VA_NOSLEEP=1 nohup pebble -config /tmp/pebble/config.json -dnsserver 127.0.0.1:8053 > pebble.log 2>&1 &
+          sleep 2
+          echo "OPENHOST_PEBBLE_DIRECTORY=https://127.0.0.1:14000/dir" >> "$GITHUB_ENV"
       - run: dotnet build -c Release
       - run: dotnet test -c Release --no-build
 
@@ -47,11 +58,41 @@ jobs:
             sqllocaldb start MSSQLLocalDB
             "OPENHOST_MSSQL_SERVER=(localdb)\MSSQLLocalDB" >> $env:GITHUB_ENV
           } else { Write-Host "No LocalDB/sqlcmd on this image; the SQL Server test will be skipped." }
+      - name: Install IIS URL Rewrite (for "force HTTPS")
+        shell: pwsh
+        continue-on-error: true
+        run: choco install urlrewrite -y --no-progress
+      - uses: actions/setup-go@v5
+        with:
+          go-version: 'stable'
+          cache: false
+      - name: Start Pebble (Let's Encrypt test CA), validating HTTP-01 against IIS on port 80
+        shell: pwsh
+        run: |
+          $v = 'v2.10.3'
+          go install "github.com/letsencrypt/pebble/v2/cmd/pebble@$v"
+          go install "github.com/letsencrypt/pebble/v2/cmd/pebble-challtestsrv@$v"
+          $src = Join-Path (go env GOMODCACHE) "github.com\letsencrypt\pebble\v2@$v"
+          $bin = Join-Path (go env GOPATH) 'bin'
+          @{ pebble = @{ listenAddress = '127.0.0.1:14000'; managementListenAddress = '127.0.0.1:15000'
+              certificate = "$src\test\certs\localhost\cert.pem"; privateKey = "$src\test\certs\localhost\key.pem"
+              httpPort = 80; tlsPort = 5001; ocspResponderURL = ''; externalAccountBindingRequired = $false } } |
+            ConvertTo-Json -Depth 3 | Set-Content "$env:RUNNER_TEMP\pebble.json"
+          Start-Process "$bin\pebble-challtestsrv.exe" -ArgumentList '-defaultIPv4 127.0.0.1 -defaultIPv6 "" -http01 "" -https01 "" -tlsalpn01 "" -dns01 127.0.0.1:8053 -management 127.0.0.1:8055' -RedirectStandardOutput "$env:RUNNER_TEMP\cts.log" -RedirectStandardError "$env:RUNNER_TEMP\cts.err"
+          $env:PEBBLE_VA_NOSLEEP = '1'
+          Start-Process "$bin\pebble.exe" -ArgumentList "-config $env:RUNNER_TEMP\pebble.json -dnsserver 127.0.0.1:8053" -RedirectStandardOutput "$env:RUNNER_TEMP\pebble.log" -RedirectStandardError "$env:RUNNER_TEMP\pebble.err"
+          Start-Sleep 3
+          Get-Content "$env:RUNNER_TEMP\pebble.log", "$env:RUNNER_TEMP\pebble.err" -ErrorAction SilentlyContinue
+          "OPENHOST_PEBBLE_DIRECTORY=https://127.0.0.1:14000/dir" >> $env:GITHUB_ENV
       - run: dotnet build -c Release
       - name: Windows integration tests
         env:
           OPENHOST_WINDOWS_INTEGRATION: '1'
         run: dotnet test -c Release --no-build --filter "FullyQualifiedName~WindowsIntegrationTests" --logger "console;verbosity=normal"
+      - name: Pebble logs
+        if: always()
+        shell: pwsh
+        run: Get-Content "$env:RUNNER_TEMP\pebble.log", "$env:RUNNER_TEMP\pebble.err", "$env:RUNNER_TEMP\cts.log" -ErrorAction SilentlyContinue | Select-Object -Last 80
 
   web:
     runs-on: ubuntu-latest
