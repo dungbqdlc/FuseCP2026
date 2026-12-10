@@ -6,7 +6,9 @@ export interface Server {
   cpuPercent?: number; memoryTotalBytes?: number; memoryUsedBytes?: number; diskTotalBytes?: number; diskFreeBytes?: number; enrolled: boolean
 }
 export interface EnrollmentToken { token: string; expiresAt: string; linuxInstallCommand: string; windowsInstallCommand: string }
-export interface Job { id: string; type: string; status: 'Pending' | 'Running' | 'Succeeded' | 'Failed'; attempts: number; resultJson?: string; error?: string; createdAt: string }
+export interface Job { id: string; serverId: string; type: string; status: 'Pending' | 'Running' | 'Succeeded' | 'Failed'; attempts: number; resultJson?: string; error?: string; createdAt: string; startedAt?: string; finishedAt?: string }
+export interface Package { id: string; name: string; customerId: string; planId: string; serverId?: string; status: 'Active' | 'Suspended' | 'Cancelled'; createdAt: string }
+export interface QuotaUsage { key: string; limit: number; used: number }
 export interface Plan { id: string; name: string; ownerId: string; serverId?: string; quotas: { key: string; limit: number }[] }
 
 const TOKEN_KEY = 'openhost.token'

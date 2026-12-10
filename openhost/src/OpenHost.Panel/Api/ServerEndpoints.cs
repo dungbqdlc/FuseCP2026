@@ -63,6 +63,11 @@ public static class ServerEndpoints
             (await db.Jobs.AsNoTracking().Where(j => j.ServerId == id).OrderByDescending(j => j.CreatedAt).Take(50).ToListAsync())
                 .Select(JobDto.From));
 
+        app.MapGet("/api/jobs", async (PanelDbContext db, int? take) =>
+            (await db.Jobs.AsNoTracking().OrderByDescending(j => j.CreatedAt).Take(Math.Clamp(take ?? 20, 1, 200)).ToListAsync())
+                .Select(JobDto.From))
+            .RequireAuthorization(Policies.Admin);
+
         app.MapGet("/api/jobs/{id:guid}", async (Guid id, PanelDbContext db) =>
             await db.Jobs.FindAsync(id) is { } j ? Results.Ok(JobDto.From(j)) : Results.NotFound())
             .RequireAuthorization(Policies.Admin);
