@@ -44,8 +44,10 @@ public class AcmeClientTests : IDisposable
                 (t, _) => { tokens.TryRemove(t, out var _); return Task.CompletedTask; }, cts.Token);
 
             Assert.True(issued.Certificate.HasPrivateKey);
-            Assert.Contains("shop.openhost.test", issued.Certificate.Subject);
-            Assert.Contains("www.shop.openhost.test", issued.Certificate.GetNameInfo(System.Security.Cryptography.X509Certificates.X509NameType.DnsName, false) + string.Join(',', issued.Certificate.Extensions.OfType<System.Security.Cryptography.X509Certificates.X509SubjectAlternativeNameExtension>().SelectMany(e => e.EnumerateDnsNames())));
+            // Newer CAs (and Pebble) may leave the subject empty: the names are in the SAN extension.
+            var names = issued.Certificate.Extensions.OfType<System.Security.Cryptography.X509Certificates.X509SubjectAlternativeNameExtension>()
+                .SelectMany(e => e.EnumerateDnsNames()).ToArray();
+            Assert.Equal(domains.Order(), names.Order());
             Assert.NotEmpty(issued.Issuers);
             Assert.Empty(tokens); // challenge tokens are removed afterwards
 
