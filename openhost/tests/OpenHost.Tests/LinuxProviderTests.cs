@@ -18,15 +18,19 @@ public sealed class FakeRunner(Func<string, IReadOnlyList<string>, bool>? fail =
 
 public class LinuxProviderTests : IDisposable
 {
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "openhost-prov-" + Guid.NewGuid().ToString("N"));
+    // The Linux provider works with POSIX paths only. On a Windows runner, a rooted "/..." path resolves
+    // against the current drive, so build the temp root that way to keep the tests portable.
+    private readonly string _root = PosixPath.Combine(OperatingSystem.IsWindows() ? ToPosix(AppContext.BaseDirectory) : Path.GetTempPath(), "openhost-prov-" + Guid.NewGuid().ToString("N"));
+    // AppContext.BaseDirectory sits on the same drive as the working directory, unlike %TEMP% on CI.
+    private static string ToPosix(string p) => "/" + Path.GetRelativePath(Path.GetPathRoot(Environment.CurrentDirectory)!, p).Replace('\\', '/');
     public void Dispose() { try { Directory.Delete(_root, true); } catch { } }
 
     private (NginxWebServer Web, NginxSettings Settings) Nginx(FakeRunner run)
     {
         var s = new NginxSettings
         {
-            Enabled = true, ConfDir = Path.Combine(_root, "conf.d"), LogDir = "/var/log/nginx",
-            PhpVersions = ["8.2", "8.3"], PhpPoolDir = Path.Combine(_root, "php", "{v}"), PhpSocketDir = "/run/php",
+            Enabled = true, ConfDir = PosixPath.Combine(_root, "conf.d"), LogDir = "/var/log/nginx",
+            PhpVersions = ["8.2", "8.3"], PhpPoolDir = PosixPath.Combine(_root, "php", "{v}"), PhpSocketDir = "/run/php",
         };
         return (new NginxWebServer(s, new OsSettings { HostingRoot = "/var/www/openhost" }, run), s);
     }
@@ -86,10 +90,10 @@ public class LinuxProviderTests : IDisposable
         var run = new FakeRunner();
         var (web, s) = Nginx(run);
         await web.ApplySiteAsync(Site("8.2"), CancellationToken.None);
-        Assert.True(File.Exists(Path.Combine(_root, "php", "8.2", "openhost-a1b2c3d4e5f60718.conf")));
+        Assert.True(File.Exists(PosixPath.Combine(_root, "php", "8.2", "openhost-a1b2c3d4e5f60718.conf")));
         await web.ApplySiteAsync(Site("8.3"), CancellationToken.None);
-        Assert.False(File.Exists(Path.Combine(_root, "php", "8.2", "openhost-a1b2c3d4e5f60718.conf")));
-        Assert.True(File.Exists(Path.Combine(_root, "php", "8.3", "openhost-a1b2c3d4e5f60718.conf")));
+        Assert.False(File.Exists(PosixPath.Combine(_root, "php", "8.2", "openhost-a1b2c3d4e5f60718.conf")));
+        Assert.True(File.Exists(PosixPath.Combine(_root, "php", "8.3", "openhost-a1b2c3d4e5f60718.conf")));
         await Assert.ThrowsAsync<ArgumentException>(() => web.ApplySiteAsync(Site("7.4"), CancellationToken.None));
     }
 
@@ -121,9 +125,9 @@ public class LinuxProviderTests : IDisposable
     public async Task PureFtpd_passes_password_on_stdin()
     {
         var run = new FakeRunner((file, args) => args.Count > 0 && args[0] == "show"); // account does not exist yet
-        var os = new LinuxOsManager(new OsSettings { HostingRoot = Path.Combine(_root, "www") }, run);
+        var os = new LinuxOsManager(new OsSettings { HostingRoot = PosixPath.Combine(_root, "www") }, run);
         var ftp = new PureFtpdServer(new PureFtpdSettings { Enabled = true }, os, run);
-        await ftp.ApplyAccountAsync("oh0123_dev", "S3cure-pass-123", Path.Combine(_root, "www", "oh0123456789ab", "site"), "oh0123456789ab", CancellationToken.None);
+        await ftp.ApplyAccountAsync("oh0123_dev", "S3cure-pass-123", PosixPath.Combine(_root, "www", "oh0123456789ab", "site"), "oh0123456789ab", CancellationToken.None);
         var add = run.Calls.Single(c => c.File == "pure-pw" && c.Args[0] == "useradd");
         Assert.Equal("S3cure-pass-123\nS3cure-pass-123\n", add.Stdin);
         Assert.DoesNotContain(add.Args, a => a.Contains("S3cure"));
