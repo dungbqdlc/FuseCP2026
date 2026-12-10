@@ -14,8 +14,14 @@ public record CreateUserRequest(string Username, string Password, string? Email,
 public record ServerDto(Guid Id, string Name, string? Hostname, string? Os, string? OsDescription, string? AgentVersion,
     ServerStatus Status, DateTimeOffset? LastSeenAt, string[] Capabilities, double? CpuPercent,
     long? MemoryTotalBytes, long? MemoryUsedBytes, long? DiskTotalBytes, long? DiskFreeBytes, bool Enrolled,
-    string[] Roles, string[] IpAddresses)
+    string[] Roles, string[] IpAddresses, bool AgentOutdated = false)
 {
+    /// <param name="latestAgent">Version of the agent the panel serves; marks older agents as outdated.</param>
+    public static ServerDto From(Server s, string? latestAgent) => From(s) with
+    {
+        AgentOutdated = s.AgentVersion is not null && Contracts.AgentVersions.IsOlder(s.AgentVersion, latestAgent),
+    };
+
     public static ServerDto From(Server s) => new(s.Id, s.Name, s.Hostname, s.Os, s.OsDescription, s.AgentVersion, s.Status,
         s.LastSeenAt, string.IsNullOrEmpty(s.Capabilities) ? [] : s.Capabilities.Split(','), s.CpuPercent,
         s.MemoryTotalBytes, s.MemoryUsedBytes, s.DiskTotalBytes, s.DiskFreeBytes, s.CertificateThumbprint is not null,

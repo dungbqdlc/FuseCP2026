@@ -36,10 +36,12 @@ switch (command)
         builder.Services.AddSingleton(new AgentRunOptions(dataDir));
         builder.Services.AddSingleton<IJobHandler, PingHandler>();
         builder.Services.AddSingleton<IJobHandler, SystemInfoHandler>();
+        builder.Services.AddSingleton<IJobHandler>(new AgentUpdateHandler(dataDir, (file, ct) => AgentUpdater.DownloadAsync(dataDir, file, ct)));
         ProviderRegistration.AddProviders(builder.Services, dataDir);
         builder.Services.AddSingleton(sp => new AgentConnection(
             sp.GetServices<IJobHandler>(), sp.GetRequiredService<ILogger<AgentConnection>>(),
-            ProviderRegistration.ExtraCapabilities(dataDir)));
+            ProviderRegistration.ExtraCapabilities(dataDir),
+            onWelcome: () => AgentUpdater.ConfirmIfPending(dataDir)));
         builder.Services.AddHostedService<AgentWorker>();
         await builder.Build().RunAsync();
         return 0;

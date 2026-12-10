@@ -41,3 +41,7 @@ public static class PayloadJson
 /// <param name="Values">"&lt;group&gt;.&lt;key&gt;" → value, e.g. "nginx.client_max_body_size" → "64M". Empty value = default.</param>
 /// <param name="Providers">New providers.json content; the agent restarts itself to load it.</param>
 public sealed record ServerConfigSet(Dictionary<string, string>? Values = null, string? Providers = null);
+
+/// <param name="Version">Version of the agent binaries the panel serves under /downloads.</param>
+/// <param name="Files">File name (e.g. "openhost-agent-linux-x64") → SHA-256 in hex. The agent picks its own.</param>
+public sealed record AgentUpdate(string Version, Dictionary<string, string> Files);

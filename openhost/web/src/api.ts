@@ -4,7 +4,7 @@ export interface Server {
   id: string; name: string; hostname?: string; os?: string; osDescription?: string; agentVersion?: string
   status: 'Pending' | 'Online' | 'Offline' | 'Disabled'; lastSeenAt?: string; capabilities: string[]
   cpuPercent?: number; memoryTotalBytes?: number; memoryUsedBytes?: number; diskTotalBytes?: number; diskFreeBytes?: number; enrolled: boolean
-  roles: ServiceKind[]; ipAddresses: string[]
+  roles: ServiceKind[]; ipAddresses: string[]; agentOutdated: boolean
 }
 export type ServiceKind = 'web' | 'mysql' | 'mssql' | 'dns'
 export interface EnrollmentToken { token: string; expiresAt: string; linuxInstallCommand: string; windowsInstallCommand: string }

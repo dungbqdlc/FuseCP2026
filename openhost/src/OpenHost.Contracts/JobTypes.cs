@@ -13,6 +13,8 @@ public static class JobTypes
     public const string SystemConfigGet = "system.config.get";
     /// <summary>Changes service settings and/or providers.json; tests, reloads/restarts the services (admin only).</summary>
     public const string SystemConfigSet = "system.config.set";
+    /// <summary>Replaces the agent binary with the panel's, restarts it and rolls back if it does not reconnect (admin only).</summary>
+    public const string AgentUpdate = "agent.update";
 
     public const string WebSiteApply = "web.site.apply";
     public const string WebSiteDelete = "web.site.delete";
@@ -59,4 +61,36 @@ public static class AgentOs
 {
     public const string Linux = "linux";
     public const string Windows = "windows";
+}
+
+/// <summary>Version strings "major.minor.patch[-suffix]"; a suffix sorts before the plain release (0.2.0-dev.1 &lt; 0.2.0).</summary>
+public static class AgentVersions
+{
+    /// <returns>&lt;0 when a is older than b, 0 when equal, &gt;0 when newer. Unparsable versions sort as oldest.</returns>
+    public static int Compare(string? a, string? b)
+    {
+        var (na, sa) = Parse(a);
+        var (nb, sb) = Parse(b);
+        for (var i = 0; i < 3; i++)
+            if (na[i] != nb[i]) return na[i].CompareTo(nb[i]);
+        if (sa == sb) return 0;
+        if (sa is null) return 1;
+        if (sb is null) return -1;
+        return string.CompareOrdinal(sa, sb);
+    }
+
+    public static bool IsOlder(string? current, string? latest) => latest is not null && Compare(current, latest) < 0;
+
+    private static (long[] Numbers, string? Suffix) Parse(string? v)
+    {
+        var n = new long[] { -1, -1, -1 };
+        if (string.IsNullOrWhiteSpace(v)) return (n, null);
+        v = v.Split('+')[0];
+        var dash = v.IndexOf('-');
+        var core = dash < 0 ? v : v[..dash];
+        var suffix = dash < 0 ? null : v[(dash + 1)..];
+        var parts = core.Split('.');
+        for (var i = 0; i < 3; i++) n[i] = i < parts.Length && long.TryParse(parts[i], out var x) ? x : 0;
+        return (n, suffix);
+    }
 }

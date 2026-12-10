@@ -7,6 +7,7 @@ import { api, bytes, post, type EnrollmentToken, type Job, type Server } from '.
 import { JobStatus, OsIcon, ServerStatus, ago, pct } from './common'
 import { SERVICE_KINDS } from '../quotas'
 import { ServiceConfig } from './ServerConfig'
+import { AgentVersion, OutdatedAgentsAlert, useLatestAgent } from './AgentUpdate'
 
 const Roles = ({ s }: { s: Server }) => s.roles.length
   ? <Space size={4} wrap>{SERVICE_KINDS.filter(k => s.roles.includes(k.kind)).map(k => <Tag key={k.kind} color={k.color} bordered={false}>{k.label}</Tag>)}</Space>
@@ -24,6 +25,7 @@ export function ServersPage() {
   const [email, setEmail] = useState('')
   const [linuxRoot, setLinuxRoot] = useState('')
   const [winRoot, setWinRoot] = useState('')
+  const latest = useLatestAgent()
 
   const load = () => api<Server[]>('/api/servers').then(setServers).finally(() => setLoading(false))
   useEffect(() => { load(); const t = setInterval(load, 10000); return () => clearInterval(t) }, [])
@@ -52,6 +54,7 @@ export function ServersPage() {
         </Space>
       </div>
 
+      <OutdatedAgentsAlert servers={servers} latest={latest} onStarted={() => setTimeout(load, 15000)} />
       <Card styles={{ body: { padding: 0 } }}>
         <Table rowKey="id" loading={loading} dataSource={servers} pagination={false}
           onRow={s => ({ onClick: () => setDetail(s), style: { cursor: 'pointer' } })}
@@ -74,7 +77,7 @@ export function ServersPage() {
               title: 'Ổ đĩa', width: 160, render: (_, s) => s.diskTotalBytes
                 ? <Tooltip title={`Còn trống ${bytes(s.diskFreeBytes)} / ${bytes(s.diskTotalBytes)}`}><Progress percent={pct(s.diskTotalBytes - (s.diskFreeBytes ?? 0), s.diskTotalBytes)} size="small" /></Tooltip> : '–',
             },
-            { title: 'Agent', dataIndex: 'agentVersion', render: v => v ? <Tag>v{v}</Tag> : '–' },
+            { title: 'Agent', render: (_, s) => <AgentVersion server={s} latest={latest} onStarted={() => setTimeout(load, 15000)} /> },
             {
               title: '', width: 150, render: (_, s) => (
                 <Button size="small" icon={<CodeOutlined />} onClick={e => { e.stopPropagation(); showInstall(s) }}>
@@ -137,7 +140,8 @@ export function ServersPage() {
         )}
       </Modal>
 
-      <ServerDrawer server={detail} onClose={() => setDetail(undefined)} />
+      <ServerDrawer server={detail && (servers.find(x => x.id === detail.id) ?? detail)} latest={latest}
+        onClose={() => setDetail(undefined)} onChanged={() => setTimeout(load, 15000)} />
     </>
   )
 }
@@ -189,13 +193,13 @@ function InstallCmd({ cmd, note }: { cmd: string; note: string }) {
   )
 }
 
-function ServerDrawer({ server, onClose }: { server?: Server; onClose: () => void }) {
+function ServerDrawer({ server, latest, onClose, onChanged }: { server?: Server; latest: string | null; onClose: () => void; onChanged: () => void }) {
   const [jobs, setJobs] = useState<Job[]>([])
   const [running, setRunning] = useState(false)
   const [result, setResult] = useState<Job>()
 
   const loadJobs = (s: Server) => api<Job[]>(`/api/servers/${s.id}/jobs`).then(setJobs)
-  useEffect(() => { setResult(undefined); if (server) loadJobs(server) }, [server])
+  useEffect(() => { setResult(undefined); if (server) loadJobs(server) }, [server?.id])
 
   async function check() {
     if (!server) return
@@ -230,7 +234,7 @@ function ServerDrawer({ server, onClose }: { server?: Server; onClose: () => voi
             { label: 'Trạng thái', children: <ServerStatus s={s.status} /> },
             { label: 'Lần cuối thấy', children: ago(s.lastSeenAt) },
             { label: 'Hostname', children: s.hostname ?? '–' },
-            { label: 'Agent', children: s.agentVersion ? `v${s.agentVersion}` : '–' },
+            { label: 'Agent', children: <AgentVersion server={s} latest={latest} onStarted={() => { onChanged(); loadJobs(s) }} /> },
             { label: 'Hệ điều hành', span: 2, children: s.osDescription ?? '–' },
             { label: 'Vai trò', span: 2, children: <Roles s={s} /> },
             { label: 'Địa chỉ IP', span: 2, children: s.ipAddresses.length ? s.ipAddresses.join(', ') : '–' },

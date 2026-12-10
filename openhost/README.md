@@ -83,8 +83,25 @@ and prints the generated admin password once. The service `openhost-panel` runs 
 | `/etc/openhost/panel.env` | settings: DB connection, JWT key, URL, certificate paths |
 | `/var/lib/openhost` | data dir: agent CA key, Data Protection keys, `downloads/` with agent binaries (back it up) |
 
-Upgrade: build a new package and run `./install-panel.sh` again; `panel.env` and data are kept, migrations run at start.
 Logs: `journalctl -u openhost-panel -f`.
+
+### Versions and upgrades
+
+Panel and agents share one version. `build-panel.sh` takes it from `$OPENHOST_VERSION`, else from a git tag
+`openhost-vX.Y.Z` on HEAD, else `<Directory.Build.props version>-dev.<UTC time>` (so every dev build is newer).
+Pushing a tag such as `openhost-v0.2.0` runs `.github/workflows/openhost-release.yml`, which tests, builds the
+linux-x64 and linux-arm64 packages and publishes them with `SHA256SUMS` as a GitHub release (a `-suffix` makes it
+a pre-release).
+
+1. **Panel:** back up the database (`sudo -u postgres pg_dump openhost > backup.sql`), unpack the new package and run
+   `./install-panel.sh` again. `panel.env` and data are kept, EF Core migrations run at start, agents reconnect.
+2. **Agents:** the new package puts its agent binaries and `VERSION` into `downloads/`. The Servers page then marks
+   older agents and offers **Cập nhật** per server or **Cập nhật tất cả**. The `agent.update` job makes the agent:
+   download its binary from the panel over its mTLS connection, check the SHA-256 the panel sent, run it with
+   `version`, keep the running binary as `openhost-agent.old`, and hand over to a watchdog outside its own process
+   tree (`systemd-run` transient unit on Linux, a detached PowerShell on Windows). The watchdog restarts the service
+   and waits 2 minutes for the new agent to write `update-ok` after the panel welcomed it; otherwise it puts the old
+   binary back and restarts again. Agents older than 0.2.0 do not have the job: re-run the install command once.
 
 ## Agent
 

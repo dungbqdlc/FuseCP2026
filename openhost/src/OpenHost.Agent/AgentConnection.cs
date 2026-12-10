@@ -9,7 +9,8 @@ using OpenHost.Providers;
 namespace OpenHost.Agent;
 
 /// <summary>One session with the panel: hello, then heartbeats out and jobs in, until the stream ends.</summary>
-public sealed class AgentConnection(IEnumerable<IJobHandler> handlers, ILogger<AgentConnection> log, IEnumerable<string>? extraCapabilities = null)
+public sealed class AgentConnection(IEnumerable<IJobHandler> handlers, ILogger<AgentConnection> log, IEnumerable<string>? extraCapabilities = null,
+    Action? onWelcome = null)
 {
     private readonly Dictionary<string, IJobHandler> _handlers = handlers.ToDictionary(h => h.JobType);
     private readonly SemaphoreSlim _writeLock = new(1, 1);
@@ -56,6 +57,7 @@ public sealed class AgentConnection(IEnumerable<IJobHandler> handlers, ILogger<A
                         log.LogInformation("Connected to panel as server {ServerId}", msg.Welcome.ServerId);
                         var period = TimeSpan.FromSeconds(Math.Max(5, msg.Welcome.HeartbeatSeconds));
                         heartbeat = HeartbeatLoopAsync(call.RequestStream, period, sessionCts.Token);
+                        try { onWelcome?.Invoke(); } catch (Exception e) { log.LogWarning("After connect: {Error}", e.Message); }
                         break;
                     case PanelMessage.BodyOneofCase.Job:
                         running.RemoveAll(t => t.IsCompleted);

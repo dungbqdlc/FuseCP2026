@@ -146,7 +146,7 @@ if [ "$START" = 1 ]; then
 fi
 
 echo
-echo "OpenHost panel installed in $APP (data $DATA, settings $ENVF)."
+echo "OpenHost panel $(cat "$HERE/VERSION" 2>/dev/null || echo) installed in $APP (data $DATA, settings $ENVF)."
 [ "$START" = 1 ] && echo "Service: systemctl status $SVC · logs: journalctl -u $SVC -f"
 if [ "$FIRST" = 1 ]; then
   echo "Open $URL and sign in as admin with password: $ADMIN_PASS"

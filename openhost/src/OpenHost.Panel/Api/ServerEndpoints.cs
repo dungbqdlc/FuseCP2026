@@ -17,11 +17,34 @@ public static class ServerEndpoints
     {
         var g = app.MapGroup("/api/servers").RequireAuthorization(Policies.Admin);
 
-        g.MapGet("/", async (PanelDbContext db) =>
-            (await db.Servers.AsNoTracking().OrderBy(s => s.Name).ToListAsync()).Select(ServerDto.From));
+        g.MapGet("/", async (PanelDbContext db, AgentBundle bundle) =>
+        {
+            var latest = bundle.Version;
+            return (await db.Servers.AsNoTracking().OrderBy(s => s.Name).ToListAsync()).Select(s => ServerDto.From(s, latest));
+        });
 
-        g.MapGet("/{id:guid}", async (Guid id, PanelDbContext db) =>
-            await db.Servers.FindAsync(id) is { } s ? Results.Ok(ServerDto.From(s)) : Results.NotFound());
+        g.MapGet("/{id:guid}", async (Guid id, PanelDbContext db, AgentBundle bundle) =>
+            await db.Servers.FindAsync(id) is { } s ? Results.Ok(ServerDto.From(s, bundle.Version)) : Results.NotFound());
+
+        // Panel version and the agent version it serves (for "update available" hints).
+        app.MapGet("/api/system/version", (AgentBundle bundle) => new { panel = PanelInfo.Version, agent = bundle.Version })
+            .RequireAuthorization(Policies.Admin);
+
+        // Self-update of one agent to the binaries this panel serves.
+        g.MapPost("/{id:guid}/agent-update", async (Guid id, ClaimsPrincipal p, PanelDbContext db, JobService jobs, AgentBundle bundle, Audit audit) =>
+        {
+            var server = await db.Servers.FindAsync(id);
+            if (server is null) return Results.NotFound();
+            if (bundle.Current() is not { } current) return Validation.Problem("agent", "The panel has no agent binaries in its downloads folder.");
+            if (!(server.Capabilities ?? "").Split(',').Contains(Contracts.JobTypes.AgentUpdate))
+                return Validation.Problem("agent", "This agent is too old to update itself: run the install command on the server once.");
+            if (!Contracts.AgentVersions.IsOlder(server.AgentVersion, current.Version))
+                return Validation.Problem("agent", $"The agent already runs {server.AgentVersion}.");
+            var payload = Contracts.Payloads.PayloadJson.Serialize(new Contracts.Payloads.AgentUpdate(current.Version, current.Files));
+            var job = await jobs.EnqueueAsync(id, Contracts.JobTypes.AgentUpdate, payload, p.Id());
+            await audit.WriteAsync(p.Id(), "agent.update", $"{server.Name}: {server.AgentVersion} -> {current.Version}", job.Id.ToString());
+            return Results.Accepted($"/api/jobs/{job.Id}", JobDto.From(job));
+        });
 
         g.MapPost("/", async (CreateServerRequest req, ClaimsPrincipal p, PanelDbContext db, Audit audit) =>
         {

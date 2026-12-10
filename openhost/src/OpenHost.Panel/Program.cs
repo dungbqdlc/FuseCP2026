@@ -76,6 +76,7 @@ builder.Services.AddGrpc();
 builder.Services.AddProblemDetails();
 builder.Services.AddSingleton<CertificateAuthority>();
 builder.Services.AddSingleton<AgentSessions>();
+builder.Services.AddSingleton<AgentBundle>();
 builder.Services.AddSingleton<PasswordHashing>();
 builder.Services.AddSingleton<TokenService>();
 builder.Services.AddScoped<AccessControl>();
