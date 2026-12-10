@@ -98,6 +98,7 @@ public sealed class WindowsCertificateManager(AcmeSettings settings, AcmeClient 
             {
                 Directory.CreateDirectory(challengeDir);
                 await File.WriteAllTextAsync(WinPath.Combine(challengeDir, token), keyAuthz, c);
+                await WarmUpAsync(domains, token, keyAuthz, c);
             },
             (token, _) => { File.Delete(WinPath.Combine(challengeDir, token)); return Task.CompletedTask; }, ct);
 
@@ -108,6 +109,28 @@ public sealed class WindowsCertificateManager(AcmeSettings settings, AcmeClient 
         await File.WriteAllTextAsync(StatePath(siteId), JsonSerializer.Serialize(state), ct);
         // The old certificate stays in the store until IIS no longer points at it; the caller removes it.
         return new IssuedCertificate(CertPrefix + cert.Thumbprint, "", state.NotAfter);
+    }
+
+    /// <summary>
+    /// Fetches the challenge locally before the CA does. A new site's app pool can take longer to start than the
+    /// CA waits for an answer; this starts it and checks that IIS serves the token. Failures are left to the CA.
+    /// </summary>
+    private static async Task WarmUpAsync(IReadOnlyList<string> domains, string token, string keyAuthz, CancellationToken ct)
+    {
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        foreach (var domain in domains)
+            for (var attempt = 0; attempt < 3; attempt++)
+            {
+                try
+                {
+                    using var req = new HttpRequestMessage(HttpMethod.Get, $"http://127.0.0.1/.well-known/acme-challenge/{token}");
+                    req.Headers.Host = domain;
+                    using var res = await http.SendAsync(req, ct);
+                    if (res.IsSuccessStatusCode && (await res.Content.ReadAsStringAsync(ct)).Trim() == keyAuthz) break;
+                }
+                catch (Exception e) when (e is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested) { }
+                await Task.Delay(TimeSpan.FromSeconds(1), ct);
+            }
     }
 
     /// <summary>Drops a certificate that no site uses any more.</summary>
