@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import { App, Button, Card, Drawer, Empty, Form, Input, Modal, Progress, Select, Space, Table, Tag, Typography } from 'antd'
+import { App, Button, Card, Empty, Form, Input, Modal, Select, Table, Tag, Typography } from 'antd'
 import { PlusOutlined } from '@ant-design/icons'
-import { api, post, type Package, type Plan, type QuotaUsage, type User } from '../api'
-import { QUOTAS, limitText, quotaLabel } from '../quotas'
+import { api, post, type Package, type Plan, type User } from '../api'
+import { PackageView } from './PackageView'
 
 const STATUS = { Active: ['success', 'Hoạt động'], Suspended: ['warning', 'Tạm khóa'], Cancelled: ['default', 'Đã hủy'] } as const
 
@@ -14,16 +14,18 @@ export function PackagesPage({ me }: { me: User }) {
   const [users, setUsers] = useState<User[]>([])
   const [loading, setLoading] = useState(true)
   const [open, setOpen] = useState(false)
-  const [detail, setDetail] = useState<Package>()
-  const [usage, setUsage] = useState<QuotaUsage[]>()
+  const [openId, setOpenId] = useState<string>()
   const [form] = Form.useForm()
 
-  const load = () => api<Package[]>('/api/packages').then(setPackages).finally(() => setLoading(false))
+  const load = () => api<Package[]>('/api/packages').then(ps => {
+    setPackages(ps)
+    // A customer with a single package goes straight to it.
+    if (!isSeller && ps.length === 1 && openId === undefined) setOpenId(ps[0].id)
+  }).finally(() => setLoading(false))
   useEffect(() => {
     load()
     if (isSeller) { api<Plan[]>('/api/plans').then(setPlans); api<User[]>('/api/users').then(setUsers) }
   }, [])
-  useEffect(() => { setUsage(undefined); if (detail) api<QuotaUsage[]>(`/api/packages/${detail.id}/quotas`).then(setUsage) }, [detail])
 
   async function create(v: { name: string; customerId: string; planId: string }) {
     try {
@@ -38,6 +40,8 @@ export function PackagesPage({ me }: { me: User }) {
   const userName = (id: string) => users.find(u => u.id === id)?.username ?? (id === me.id ? me.username : '–')
   const planName = (id: string) => plans.find(p => p.id === id)?.name ?? '–'
 
+  if (openId) return <PackageView packageId={openId} onBack={() => { setOpenId(''); load() }} />
+
   return (
     <>
       <div className="page-head">
@@ -45,7 +49,7 @@ export function PackagesPage({ me }: { me: User }) {
         {isSeller && <Button type="primary" icon={<PlusOutlined />} onClick={() => setOpen(true)}>Cấp gói cho khách</Button>}
       </div>
       <Card styles={{ body: { padding: 0 } }}>
-        <Table rowKey="id" loading={loading} dataSource={packages} onRow={p => ({ onClick: () => setDetail(p), style: { cursor: 'pointer' } })}
+        <Table rowKey="id" loading={loading} dataSource={packages} onRow={p => ({ onClick: () => setOpenId(p.id), style: { cursor: 'pointer' } })}
           locale={{ emptyText: <Empty description="Chưa có gói nào" /> }}
           columns={[
             { title: 'Tên gói', dataIndex: 'name', render: n => <b>{n}</b> },
@@ -72,28 +76,6 @@ export function PackagesPage({ me }: { me: User }) {
         </Form>
       </Modal>
 
-      <Drawer open={!!detail} onClose={() => setDetail(undefined)} width={480} title={detail?.name}>
-        <Typography.Title level={5}>Mức sử dụng</Typography.Title>
-        <Space direction="vertical" style={{ width: '100%' }} size="middle">
-          {usage?.length === 0 && <Empty description="Gói chưa có giới hạn nào" />}
-          {usage?.map(u => {
-            const unit = QUOTAS.find(q => q.key === u.key)?.unit
-            const percent = u.limit > 0 ? Math.round((u.used / u.limit) * 100) : 0
-            return (
-              <div key={u.key}>
-                <Space style={{ width: '100%', justifyContent: 'space-between' }}>
-                  <span>{quotaLabel(u.key)}</span>
-                  <Typography.Text type="secondary">{u.used.toLocaleString('vi-VN')} / {limitText(u.limit, unit)}</Typography.Text>
-                </Space>
-                <Progress percent={u.limit === -1 ? 0 : percent} showInfo={u.limit !== -1} status={percent >= 100 ? 'exception' : 'normal'} size="small" />
-              </div>
-            )
-          })}
-        </Space>
-        <Typography.Paragraph type="secondary" style={{ marginTop: 24 }}>
-          Website, database, DNS và FTP sẽ được tạo từ đây ở Giai đoạn 1.
-        </Typography.Paragraph>
-      </Drawer>
     </>
   )
 }

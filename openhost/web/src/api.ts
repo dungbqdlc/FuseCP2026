@@ -11,6 +11,14 @@ export interface Package { id: string; name: string; customerId: string; planId:
 export interface QuotaUsage { key: string; limit: number; used: number }
 export interface Plan { id: string; name: string; ownerId: string; serverId?: string; quotas: { key: string; limit: number }[] }
 
+export type ItemStatus = 'Provisioning' | 'Active' | 'Failed' | 'Deleting'
+export interface ServiceItem<P = Record<string, unknown>> { id: string; itemType: string; name: string; status: ItemStatus; error?: string; properties: P; createdAt: string }
+export interface DnsRecord { name: string; type: string; content: string; ttl: number; priority?: number | null }
+export interface PackageDetail {
+  package: Package; planName: string; serverName?: string; serverOs?: string; serverOnline: boolean; serverIp?: string
+  systemUser: string; phpVersions: string[]; features: string[]; quotas: QuotaUsage[]
+}
+
 const TOKEN_KEY = 'openhost.token'
 export const auth = {
   get token() { return sessionStorage.getItem(TOKEN_KEY) },
@@ -35,11 +43,22 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     } catch { /* not JSON */ }
     throw new ApiError(res.status, msg)
   }
-  return res.status === 204 ? (undefined as T) : res.json()
+  const text = await res.text()
+  return (text ? JSON.parse(text) : undefined) as T
 }
 
 export const post = <T,>(path: string, body?: unknown) =>
   api<T>(path, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) })
+
+export const put = <T,>(path: string, body: unknown) => api<T>(path, { method: 'PUT', body: JSON.stringify(body) })
+export const del = (path: string) => api<void>(path, { method: 'DELETE' })
+
+/** Random password that passes the panel's rules (no quotes, backslash or backtick). */
+export function genPassword(len = 16) {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#%^*-_=+'
+  const buf = crypto.getRandomValues(new Uint32Array(len))
+  return Array.from(buf, n => chars[n % chars.length]).join('')
+}
 
 export function bytes(n?: number) {
   if (!n) return '–'
