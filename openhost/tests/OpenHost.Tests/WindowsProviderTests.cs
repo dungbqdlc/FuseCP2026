@@ -130,9 +130,11 @@ public class WindowsProviderTests : IDisposable
         await ftp.ApplyAccountAsync("oh0123456789ab_dev", "S3cure-pass-123", home, User, CancellationToken.None);
 
         Assert.All(run.Calls, c => Assert.DoesNotContain(c.Args, a => a.Contains("S3cure")));
-        var ps = run.Calls.Where(c => c.File == "powershell.exe").Select(c => c.Stdin!).ToList();
-        Assert.Contains(ps, s => s.Contains("New-LocalGroup -Name 'oh0123456789ab'"));
-        Assert.Contains(ps, s => s.Contains("ConvertTo-SecureString 'S3cure-pass-123'") && s.Contains("New-LocalUser -Name 'oh0123456789ab_dev'"));
+        var ps = run.Calls.Where(c => c.File == "powershell.exe").ToList();
+        Assert.Contains(ps, c => c.Args[^1].Contains("New-LocalGroup -Name 'oh0123456789ab'"));
+        var newUser = ps.Single(c => c.Args[^1].Contains("New-LocalUser -Name 'oh0123456789ab_dev'"));
+        Assert.Equal("-Command", newUser.Args[^2]);
+        Assert.Equal("S3cure-pass-123\n", newUser.Stdin); // the password only travels on stdin
         Assert.Contains(run.Calls, c => c.File == "icacls.exe" && c.Args[0] == home && c.Args.Contains("oh0123456789ab_dev:(OI)(CI)M"));
         Assert.Contains("/ftpServer.userIsolation.mode:IsolateAllDirectories", AppCmd(run, "set", "site"));
         Assert.Contains("/path:/LocalUser/oh0123456789ab_dev", AppCmd(run, "add", "vdir"));

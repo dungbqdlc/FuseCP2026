@@ -114,7 +114,8 @@ public class WindowsIntegrationTests
 
         async Task<string> Scalar(string sql) =>
             (await Run.RunCheckedAsync("sqlcmd", ["-S", server, "-E", "-b", "-h", "-1", "-W", "-Q", "SET NOCOUNT ON; " + sql])).StdOut.Trim();
-        Assert.Equal("1", await Scalar($"USE [{name}]; SELECT IS_ROLEMEMBER('db_owner', N'{name}')"));
+        // sqlcmd prints "Changed database context..." before the value; the value is the last line.
+        Assert.Equal("1", (await Scalar($"USE [{name}]; SELECT IS_ROLEMEMBER('db_owner', N'{name}')")).Split('\n').Last().Trim());
 
         var del = await new DbDeleteHandler(db, JobTypes.DbMsSqlDelete).HandleAsync(Payload(new DbDelete(name, name)), default);
         Assert.True(del.Success, del.Error);

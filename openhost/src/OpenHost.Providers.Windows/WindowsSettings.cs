@@ -12,9 +12,9 @@ public sealed class WindowsSettings
 public sealed class WinOsSettings
 {
     public string HostingRoot { get; set; } = @"C:\inetpub\openhost";
-    /// <summary>PowerShell reads the script from stdin ("-Command -"), so secrets never show on a command line.</summary>
+    /// <summary>Scripts are passed with -Command; secrets go over stdin so they never show on a command line.</summary>
     public string PowerShell { get; set; } = "powershell.exe";
-    public string[] PowerShellArgs { get; set; } = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", "-"];
+    public string[] PowerShellArgs { get; set; } = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass"];
     public string Icacls { get; set; } = "icacls.exe";
 }
 

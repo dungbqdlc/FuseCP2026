@@ -41,9 +41,10 @@ public sealed class IisFtpServer(IisFtpSettings settings, IisSettings iis, Windo
 
         var u = PowerShell.Quote(username);
         await PowerShell.RunAsync(run, osSettings,
-            $"$p = ConvertTo-SecureString {PowerShell.Quote(password)} -AsPlainText -Force\n" +
-            $"if (Get-LocalUser -Name {u} -ErrorAction SilentlyContinue) {{ Set-LocalUser -Name {u} -Password $p }}\n" +
-            $"else {{ New-LocalUser -Name {u} -Password $p -PasswordNeverExpires -UserMayNotChangePassword -Description 'OpenHost FTP' | Out-Null }}", ct);
+            "$p = ConvertTo-SecureString ([Console]::In.ReadLine()) -AsPlainText -Force; " +
+            $"if (Get-LocalUser -Name {u} -ErrorAction SilentlyContinue) {{ Set-LocalUser -Name {u} -Password $p }} " +
+            $"else {{ New-LocalUser -Name {u} -Password $p -PasswordNeverExpires -UserMayNotChangePassword -Description 'OpenHost FTP' | Out-Null }}",
+            ct, stdin: password + "\n");
         await os.GrantModifyAsync(homePath, username, ct);
 
         var vdir = $"{Site}/LocalUser/{username}";
