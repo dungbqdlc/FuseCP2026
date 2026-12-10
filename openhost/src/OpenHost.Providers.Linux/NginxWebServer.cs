@@ -29,6 +29,9 @@ public sealed class NginxWebServer(NginxSettings settings, OsSettings os, IComma
         if (site.PhpVersion is { } v && !settings.PhpVersions.Contains(v))
             throw new ArgumentException($"PHP {v} is not installed on this server. Available: {string.Join(", ", settings.PhpVersions)}");
 
+        // 0. Upload limit is server-wide (nginx.conf http block, editable in the panel); give it a sane default.
+        await EnsureHttpDefaultAsync("client_max_body_size", "64m", ct);
+
         // 1. PHP pool for the chosen version; remove pools of other versions (version switch).
         foreach (var other in settings.PhpVersions.Where(x => x != site.PhpVersion))
         {
@@ -152,6 +155,16 @@ public sealed class NginxWebServer(NginxSettings settings, OsSettings os, IComma
 
         """;
 
+    /// <summary>Adds an http-level directive to nginx.conf when the admin has not set it (once per server).</summary>
+    private async Task EnsureHttpDefaultAsync(string name, string value, CancellationToken ct)
+    {
+        if (!File.Exists(settings.MainConfig)) return;
+        var text = await File.ReadAllTextAsync(settings.MainConfig, ct);
+        if (NginxConf.Get(text, NginxConf.Http, name) is not null) return;
+        try { await FileUtil.WriteAtomicAsync(settings.MainConfig, NginxConf.Set(text, NginxConf.Http, name, value), ct); }
+        catch (InvalidOperationException) { /* no http block: leave a custom nginx.conf alone */ }
+    }
+
     internal static string RenderServerBlock(WebSiteSpec s, string? phpSocket, string logDir, bool ipv6 = true)
     {
         var names = string.Join(' ', s.Domains);
@@ -166,7 +179,6 @@ public sealed class NginxWebServer(NginxSettings settings, OsSettings os, IComma
         body.AppendLine($"    root {s.DocumentRoot};");
         body.AppendLine(phpSocket is null ? "    index index.html index.htm;" : "    index index.php index.html index.htm;");
         body.AppendLine(logs);
-        body.AppendLine("    client_max_body_size 64m;");
         if (s.Waf != WafModes.Off)
         {
             body.AppendLine("    modsecurity on;");

@@ -171,6 +171,23 @@ Windows needs these first: IIS with the CGI feature for PHP, the FTP Server role
 The agent service account must be sysadmin on SQL Server. FTP names are limited to 20 characters there,
 because they are local Windows accounts.
 
+Service settings from the panel (admin > Servers > a server > "Cấu hình dịch vụ"): server-wide settings of each
+enabled service, read live from the server and applied by the agent, plus an editor for `providers.json`.
+
+| Service | Settings | How it is applied |
+|---|---|---|
+| nginx | worker_processes, worker_connections, client_max_body_size, keepalive/body/send/fastcgi timeouts, gzip, server_tokens | edits the main/events/http blocks of `nginx.conf`, `nginx -t` (rolled back on failure), reload |
+| PHP (each version, Linux and IIS) | memory_limit, upload_max_filesize, post_max_size, max_execution/input_time, max_input_vars, max_file_uploads, display_errors, date.timezone, OPcache | edits `php.ini` (`php.ini-production` seeds it on Windows), `php-fpm -t` + reload / recycles the OpenHost app pools |
+| Pure-FTPd | PassivePortRange, ForcePassiveIP, MaxClientsNumber, MaxClientsPerIP, MaxIdleTime | files in `/etc/pure-ftpd/conf`, restart |
+| MariaDB | max_connections, innodb_buffer_pool_size, max_allowed_packet, wait_timeout, tmp/heap table size, slow query log, bind_address | `70-openhost-tuning.cnf`, restart (rolled back if it does not start) |
+| IIS | upload limit (requestFiltering), app pool idle timeout / recycling / queue, static & dynamic compression, error pages, FastCGI timeouts and instances for PHP | `appcmd set config /commit:apphost`, no restart |
+| IIS FTP | passive port range, external IP, max connections, idle timeout | appcmd, restarts ftpsvc |
+| SQL Server | max/min server memory, MAXDOP, cost threshold, optimize for ad hoc, user connections | `sp_configure` + `RECONFIGURE` (user connections restarts the local instance) |
+
+An empty field means "back to the default". Values are validated by type on the agent before any file is written.
+Saving `providers.json` keeps a `.bak.<time>` copy and restarts the agent so services are enabled or disabled.
+Per-site uploads on nginx now follow the server-wide `client_max_body_size` (64m is added to `nginx.conf` if unset).
+
 DNS (either OS, PowerDNS reached over its HTTP API):
 
 ```json

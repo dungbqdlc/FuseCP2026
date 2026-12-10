@@ -27,6 +27,8 @@ public sealed class NginxSettings
 {
     public bool Enabled { get; set; }
     public string ConfDir { get; set; } = "/etc/nginx/conf.d";
+    /// <summary>Main config: server-wide settings (worker_connections, client_max_body_size...) are edited here.</summary>
+    public string MainConfig { get; set; } = "/etc/nginx/nginx.conf";
     public string LogDir { get; set; } = "/var/log/nginx";
     /// <summary>Also listen on [::]. Turn off on hosts without IPv6.</summary>
     public bool ListenIPv6 { get; set; } = true;
@@ -36,6 +38,8 @@ public sealed class NginxSettings
     public string[] PhpVersions { get; set; } = [];
     /// <summary>{v} is replaced by the PHP version.</summary>
     public string PhpPoolDir { get; set; } = "/etc/php/{v}/fpm/pool.d";
+    /// <summary>php.ini of PHP-FPM, edited from the panel's service settings.</summary>
+    public string PhpIniPath { get; set; } = "/etc/php/{v}/fpm/php.ini";
     public string PhpSocketDir { get; set; } = "/run/php";
     public string[] PhpTestCommand { get; set; } = ["php-fpm{v}", "-t"];
     public string[] PhpReloadCommand { get; set; } = ["systemctl", "reload", "php{v}-fpm"];
@@ -101,6 +105,9 @@ public sealed class MariaDbSettings
     public string[] ClientArgs { get; set; } = ["--batch", "--skip-column-names"];
     /// <summary>Host part of created accounts: "localhost" for sites on the same server, "%" for remote access.</summary>
     public string UserHost { get; set; } = "localhost";
+    /// <summary>Server tuning written from the panel ([mysqld] section). Loaded after the distribution's files.</summary>
+    public string TuningFile { get; set; } = "/etc/mysql/mariadb.conf.d/70-openhost-tuning.cnf";
+    public string[] RestartCommand { get; set; } = ["systemctl", "restart", "mariadb"];
 }
 
 public sealed class PowerDnsSettings
@@ -121,4 +128,7 @@ public sealed class PureFtpdSettings
     public string PurePw { get; set; } = "pure-pw";
     public string PasswdFile { get; set; } = "/etc/pure-ftpd/pureftpd.passwd";
     public string DbFile { get; set; } = "/etc/pure-ftpd/pureftpd.pdb";
+    /// <summary>Debian layout: one file per option, named after it (e.g. PassivePortRange).</summary>
+    public string ConfDir { get; set; } = "/etc/pure-ftpd/conf";
+    public string[] RestartCommand { get; set; } = ["systemctl", "restart", "pure-ftpd"];
 }

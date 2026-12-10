@@ -26,6 +26,14 @@ public sealed class IisWebServer(IisSettings settings, WindowsOsManager os, ICom
     private Task<CommandResult> AppCmd(CancellationToken ct, params string[] args) => run.RunCheckedAsync(settings.AppCmd, args, ct: ct);
     private Task<CommandResult> AppCmdTry(CancellationToken ct, params string[] args) => run.RunAsync(settings.AppCmd, args, ct: ct);
 
+    /// <summary>Recycles every OpenHost app pool, so php-cgi processes restart and re-read php.ini.</summary>
+    public async Task RecyclePoolsAsync(CancellationToken ct)
+    {
+        var r = await AppCmd(ct, "list", "apppool", "/text:name");
+        foreach (var name in r.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where(n => n.StartsWith("openhost-", StringComparison.Ordinal)))
+            await AppCmdTry(ct, "recycle", "apppool", $"/apppool.name:{name}"); // a stopped pool cannot recycle: fine
+    }
+
     /// <summary>Fixed app id for OpenHost's http.sys SSL bindings (netsh needs one).</summary>
     public const string SslAppId = "{4dc3e181-e14b-4a21-b022-59fc669b0914}";
     public const string HttpsRuleName = "OpenHost-HTTPS";

@@ -6,6 +6,7 @@ import { CloudUploadOutlined, CodeOutlined, PlusOutlined, ReloadOutlined, Search
 import { api, bytes, post, type EnrollmentToken, type Job, type Server } from '../api'
 import { JobStatus, OsIcon, ServerStatus, ago, pct } from './common'
 import { SERVICE_KINDS } from '../quotas'
+import { ServiceConfig } from './ServerConfig'
 
 const Roles = ({ s }: { s: Server }) => s.roles.length
   ? <Space size={4} wrap>{SERVICE_KINDS.filter(k => s.roles.includes(k.kind)).map(k => <Tag key={k.kind} color={k.color} bordered={false}>{k.label}</Tag>)}</Space>
@@ -185,10 +186,11 @@ function ServerDrawer({ server, onClose }: { server?: Server; onClose: () => voi
 
   const s = server
   return (
-    <Drawer open={!!s} onClose={onClose} width={640} title={s && <Space><OsIcon os={s.os} />{s.name}</Space>}
+    <Drawer open={!!s} onClose={onClose} width={820} title={s && <Space><OsIcon os={s.os} />{s.name}</Space>}
       extra={s?.status === 'Online' && <Button type="primary" icon={<ThunderboltOutlined />} loading={running} onClick={check}>Kiểm tra máy chủ</Button>}>
       {s && (
-        <>
+        <Tabs destroyOnHidden items={[
+          { key: 'overview', label: 'Tổng quan', children: <>
           <Descriptions column={2} size="small" items={[
             { label: 'Trạng thái', children: <ServerStatus s={s.status} /> },
             { label: 'Lần cuối thấy', children: ago(s.lastSeenAt) },
@@ -221,7 +223,9 @@ function ServerDrawer({ server, onClose }: { server?: Server; onClose: () => voi
             { title: 'Lần thử', dataIndex: 'attempts' },
             { title: 'Thời gian', dataIndex: 'createdAt', render: ago },
           ]} />
-        </>
+          </> },
+          ...(s.capabilities.includes('system.config.get') ? [{ key: 'config', label: 'Cấu hình dịch vụ', children: <ServiceConfig server={s} onJob={() => loadJobs(s)} /> }] : []),
+        ]} />
       )}
     </Drawer>
   )

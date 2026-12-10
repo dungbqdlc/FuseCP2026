@@ -9,6 +9,10 @@ public static class JobTypes
     public const string SystemNginxCheck = "system.nginx.check";
     /// <summary>Linux: upgrade nginx and its modules from the OS repositories, test config, restart (admin only).</summary>
     public const string SystemNginxUpgrade = "system.nginx.upgrade";
+    /// <summary>Server-wide service settings (nginx/IIS, PHP, FTP, DB) and providers.json (admin only).</summary>
+    public const string SystemConfigGet = "system.config.get";
+    /// <summary>Changes service settings and/or providers.json; tests, reloads/restarts the services (admin only).</summary>
+    public const string SystemConfigSet = "system.config.set";
 
     public const string WebSiteApply = "web.site.apply";
     public const string WebSiteDelete = "web.site.delete";

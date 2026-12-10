@@ -67,12 +67,26 @@ public static class ProviderRegistration
         services.AddSingleton<IJobHandler>(new DbPasswordHandler(engine, password));
     }
 
+    /// <summary>Throws unless the text is a providers.json this OS can load.</summary>
+    public static void Validate(string json)
+    {
+        using (var doc = JsonDocument.Parse(json, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true }))
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) throw new InvalidOperationException("the root must be a JSON object.");
+        if (OperatingSystem.IsWindows()) _ = JsonSerializer.Deserialize<WindowsSettings>(json, Options);
+        else _ = JsonSerializer.Deserialize<LinuxSettings>(json, Options);
+    }
+
     public static void AddProviders(IServiceCollection services, string dataDir)
     {
         var runner = new ProcessCommandRunner();
         services.AddSingleton<ICommandRunner>(runner);
-        if (OperatingSystem.IsLinux()) AddLinux(services, LoadLinuxSettings(dataDir), runner);
-        else if (OperatingSystem.IsWindows()) AddWindows(services, LoadWindowsSettings(dataDir), runner);
+        var configurators = new List<IServiceConfigurator>();
+        if (OperatingSystem.IsLinux()) AddLinux(services, LoadLinuxSettings(dataDir), runner, configurators);
+        else if (OperatingSystem.IsWindows()) AddWindows(services, LoadWindowsSettings(dataDir), runner, configurators);
+        // Always offered, even with no service enabled: providers.json is how services get enabled.
+        var config = new ServerConfig(configurators, dataDir);
+        services.AddSingleton<IJobHandler>(new ConfigGetHandler(config));
+        services.AddSingleton<IJobHandler>(new ConfigSetHandler(config, AgentRestarter.Schedule));
 
         var dns = LoadPowerDns(dataDir);
         if (dns.Enabled)
@@ -83,8 +97,9 @@ public static class ProviderRegistration
         }
     }
 
-    internal static void AddLinux(IServiceCollection services, LinuxSettings s, ICommandRunner run)
+    internal static void AddLinux(IServiceCollection services, LinuxSettings s, ICommandRunner run, List<IServiceConfigurator>? configurators = null)
     {
+        configurators ??= [];
         var os = new LinuxOsManager(s.Os, run);
         if (s.Nginx.Enabled)
         {
@@ -99,19 +114,35 @@ public static class ProviderRegistration
                 services.AddSingleton<IJobHandler>(new NginxCheckHandler(upgrader));
                 services.AddSingleton<IJobHandler>(new NginxUpgradeHandler(upgrader));
             }
+            configurators.Add(new NginxConfigurator(s.Nginx, run));
+            foreach (var v in s.Nginx.PhpVersions)
+            {
+                string[] Cmd(string[] c) => c.Select(a => a.Replace("{v}", v)).ToArray();
+                var test = Cmd(s.Nginx.PhpTestCommand);
+                var reload = Cmd(s.Nginx.PhpReloadCommand);
+                configurators.Add(new PhpIniConfigurator(v, s.Nginx.PhpIniPath.Replace("{v}", v),
+                    ct => run.RunAsync(test[0], test.Skip(1).ToArray(), null, ct),
+                    ct => run.RunCheckedAsync(reload[0], reload.Skip(1).ToArray(), null, ct),
+                    $"Sửa {s.Nginx.PhpIniPath.Replace("{v}", v)}, kiểm tra (php-fpm -t) rồi reload PHP-FPM {v}."));
+            }
         }
         if (s.MariaDb.Enabled)
+        {
             AddDatabaseHandlers(services, new MariaDbServer(s.MariaDb, run), JobTypes.DbMySqlCreate, JobTypes.DbMySqlDelete, JobTypes.DbMySqlPassword);
+            configurators.Add(new MariaDbConfigurator(s.MariaDb, run));
+        }
         if (s.PureFtpd.Enabled)
         {
             var ftp = new PureFtpdServer(s.PureFtpd, os, run);
             services.AddSingleton<IJobHandler>(new FtpApplyHandler(os, ftp));
             services.AddSingleton<IJobHandler>(new FtpDeleteHandler(ftp));
+            configurators.Add(new PureFtpdConfigurator(s.PureFtpd, run));
         }
     }
 
-    internal static void AddWindows(IServiceCollection services, WindowsSettings s, ICommandRunner run)
+    internal static void AddWindows(IServiceCollection services, WindowsSettings s, ICommandRunner run, List<IServiceConfigurator>? configurators = null)
     {
+        configurators ??= [];
         var os = new WindowsOsManager(s.Os, run);
         if (s.Iis.Enabled)
         {
@@ -127,14 +158,27 @@ public static class ProviderRegistration
             }
             services.AddSingleton<IJobHandler>(new WebSiteApplyHandler(os, web, certs));
             services.AddSingleton<IJobHandler>(new WebSiteDeleteHandler(os, web, certs));
+            configurators.Add(new IisConfigurator(s.Iis, run));
+            foreach (var (v, exe) in s.Iis.PhpVersions)
+            {
+                var dir = Path.GetDirectoryName(exe)!;
+                configurators.Add(new PhpIniConfigurator(v, Path.Combine(dir, "php.ini"), null,
+                    ct => web.RecyclePoolsAsync(ct),
+                    $"Sửa {Path.Combine(dir, "php.ini")} rồi tái chế các app pool của OpenHost để php-cgi đọc lại.",
+                    Path.Combine(dir, "php.ini-production")));
+            }
         }
         if (s.MsSql.Enabled)
+        {
             AddDatabaseHandlers(services, new MsSqlServer(s.MsSql, run), JobTypes.DbMsSqlCreate, JobTypes.DbMsSqlDelete, JobTypes.DbMsSqlPassword);
+            configurators.Add(new MsSqlConfigurator(s.MsSql, run));
+        }
         if (s.IisFtp.Enabled)
         {
             var ftp = new IisFtpServer(s.IisFtp, s.Iis, os, s.Os, run);
             services.AddSingleton<IJobHandler>(new FtpApplyHandler(os, ftp));
             services.AddSingleton<IJobHandler>(new FtpDeleteHandler(ftp));
+            configurators.Add(new IisFtpConfigurator(s.IisFtp, s.Iis, run));
         }
     }
 }

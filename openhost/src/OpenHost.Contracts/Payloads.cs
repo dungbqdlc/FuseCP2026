@@ -37,3 +37,7 @@ public static class PayloadJson
     public static string Serialize<T>(T payload) => JsonSerializer.Serialize(payload, Options);
     public static T Deserialize<T>(JsonElement e) => e.Deserialize<T>(Options) ?? throw new ArgumentException("Empty payload");
 }
+
+/// <param name="Values">"&lt;group&gt;.&lt;key&gt;" → value, e.g. "nginx.client_max_body_size" → "64M". Empty value = default.</param>
+/// <param name="Providers">New providers.json content; the agent restarts itself to load it.</param>
+public sealed record ServerConfigSet(Dictionary<string, string>? Values = null, string? Providers = null);

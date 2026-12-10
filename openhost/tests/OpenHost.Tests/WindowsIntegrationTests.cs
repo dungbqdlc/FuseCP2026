@@ -203,4 +203,52 @@ public class WindowsIntegrationTests
         var sslcert = await Run.RunAsync(@"C:\Windows\System32\netsh.exe", ["http", "show", "sslcert", "hostnameport=ssl-ci.test:443"]);
         Assert.DoesNotContain(newState.Thumbprint, sslcert.StdOut, StringComparison.OrdinalIgnoreCase);
     }
+
+    [WindowsIntegrationFact]
+    public async Task Iis_and_ftp_settings_are_read_and_changed_with_appcmd()
+    {
+        var iis = new IisSettings { Enabled = true };
+        var c = new IisConfigurator(iis, Run);
+        var before = await c.ReadAsync(default);
+        Assert.Null(before.Error);
+        var original = before.Settings.Single(x => x.Key == "maxAllowedContentLength").Value;
+        Assert.NotNull(original);
+        try
+        {
+            await c.ApplyAsync(new Dictionary<string, string> { ["maxAllowedContentLength"] = "256M", ["idleTimeout"] = "45", ["errorMode"] = "Custom" }, default);
+            var after = await c.ReadAsync(default);
+            Assert.Equal("256M", after.Settings.Single(x => x.Key == "maxAllowedContentLength").Value);
+            Assert.Equal("45", after.Settings.Single(x => x.Key == "idleTimeout").Value);
+            Assert.Equal("Custom", after.Settings.Single(x => x.Key == "errorMode").Value);
+        }
+        finally
+        {
+            await c.ApplyAsync(new Dictionary<string, string> { ["maxAllowedContentLength"] = "", ["idleTimeout"] = "", ["errorMode"] = "" }, default);
+        }
+
+        var ftp = new IisFtpConfigurator(new IisFtpSettings { Enabled = true }, iis, Run);
+        await ftp.ApplyAsync(new Dictionary<string, string> { ["passivePortRange"] = "30000-30100" }, default);
+        Assert.Equal("30000-30100", (await ftp.ReadAsync(default)).Settings.Single(x => x.Key == "passivePortRange").Value);
+        await ftp.ApplyAsync(new Dictionary<string, string> { ["passivePortRange"] = "" }, default);
+    }
+
+    [WindowsIntegrationFact(needsSqlServer: true)]
+    public async Task MsSql_settings_are_read_and_changed_with_sp_configure()
+    {
+        var c = new MsSqlConfigurator(new MsSqlSettings { Enabled = true, Server = Environment.GetEnvironmentVariable("OPENHOST_MSSQL_SERVER")! }, Run);
+        var before = await c.ReadAsync(default);
+        Assert.Null(before.Error);
+        Assert.NotNull(before.Settings.Single(x => x.Key == "costThreshold").Value);
+        try
+        {
+            await c.ApplyAsync(new Dictionary<string, string> { ["costThreshold"] = "40", ["optimizeAdHoc"] = "on" }, default);
+            var after = await c.ReadAsync(default);
+            Assert.Equal("40", after.Settings.Single(x => x.Key == "costThreshold").Value);
+            Assert.Equal("on", after.Settings.Single(x => x.Key == "optimizeAdHoc").Value);
+        }
+        finally
+        {
+            await c.ApplyAsync(new Dictionary<string, string> { ["costThreshold"] = "", ["optimizeAdHoc"] = "" }, default);
+        }
+    }
 }
