@@ -29,7 +29,7 @@ public class LinuxProviderTests : IDisposable
     {
         var s = new NginxSettings
         {
-            Enabled = true, ConfDir = PosixPath.Combine(_root, "conf.d"), LogDir = "/var/log/nginx",
+            Enabled = true, ConfDir = PosixPath.Combine(_root, "conf.d"), LogDir = "/var/log/nginx", MainConfig = PosixPath.Combine(_root, "nginx.conf"),
             PhpVersions = ["8.2", "8.3"], PhpPoolDir = PosixPath.Combine(_root, "php", "{v}"), PhpSocketDir = "/run/php",
         };
         return (new NginxWebServer(s, new OsSettings { HostingRoot = "/var/www/openhost" }, run), s);

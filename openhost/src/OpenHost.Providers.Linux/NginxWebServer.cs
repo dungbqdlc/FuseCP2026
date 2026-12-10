@@ -162,7 +162,7 @@ public sealed class NginxWebServer(NginxSettings settings, OsSettings os, IComma
         var text = await File.ReadAllTextAsync(settings.MainConfig, ct);
         if (NginxConf.Get(text, NginxConf.Http, name) is not null) return;
         try { await FileUtil.WriteAtomicAsync(settings.MainConfig, NginxConf.Set(text, NginxConf.Http, name, value), ct); }
-        catch (InvalidOperationException) { /* no http block: leave a custom nginx.conf alone */ }
+        catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { /* custom or read-only nginx.conf: leave it alone */ }
     }
 
     internal static string RenderServerBlock(WebSiteSpec s, string? phpSocket, string logDir, bool ipv6 = true)
