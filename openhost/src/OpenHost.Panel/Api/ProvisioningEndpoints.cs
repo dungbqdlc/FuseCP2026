@@ -70,7 +70,7 @@ public static class ProvisioningEndpoints
                 .ToArray();
             // A feature counts only when the server responsible for that kind of service offers it.
             var features = servers
-                .SelectMany(sv => Caps(ProvisioningService.ServerFor(p, sv.Kind)).Where(c => c.Contains('.') && !c.StartsWith("system.") && ServiceKinds.OfJob(c) == sv.Kind))
+                .SelectMany(sv => Caps(ProvisioningService.ServerFor(p, sv.Kind)).Where(c => c.Contains('.') && !c.StartsWith("system.") && !c.StartsWith("php:") && ServiceKinds.OfJob(c) == sv.Kind))
                 .Distinct().Order().ToArray();
             var web = ProvisioningService.ServerFor(p, ServiceKinds.Web);
             return new PackageDetailDto(PackageDto.From(p), p.Plan!.Name, web?.Name, web?.Os, web?.Status == ServerStatus.Online, Ip(web),
