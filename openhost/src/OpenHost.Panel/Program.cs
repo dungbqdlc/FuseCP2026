@@ -97,8 +97,12 @@ app.UseStaticFiles(new StaticFileOptions
 {
     RequestPath = "/downloads",
     FileProvider = new PhysicalFileProvider(downloads),
+    // Linux agent binaries have no extension: serve them as plain bytes.
     ServeUnknownFileTypes = true,
+    DefaultContentType = "application/octet-stream",
 });
+// Route only after static files: otherwise the SPA fallback ({*path:nonfile}) claims extensionless files first.
+app.UseRouting();
 app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();

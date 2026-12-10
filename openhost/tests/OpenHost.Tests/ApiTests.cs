@@ -120,4 +120,16 @@ public class ApiTests : IClassFixture<PanelFactory>
     [InlineData(3, 3, false)]
     [InlineData(0, 0, false)]
     public void Quota_limits(long limit, long used, bool allowed) => Assert.Equal(allowed, Quotas.Allows(limit, used));
+
+    [Fact]
+    public async Task Agent_binaries_without_extension_are_downloadable()
+    {
+        var client = _f.CreateClient(); // starts the panel, which creates the downloads folder
+        Directory.CreateDirectory(Path.Combine(_f.DataDir, "downloads"));
+        await File.WriteAllBytesAsync(Path.Combine(_f.DataDir, "downloads", "openhost-agent-linux-x64"), [0x7f, (byte)'E', (byte)'L', (byte)'F']);
+        var resp = await client.GetAsync("/downloads/openhost-agent-linux-x64");
+        Assert.Equal(System.Net.HttpStatusCode.OK, resp.StatusCode);
+        Assert.Equal("application/octet-stream", resp.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(4, (await resp.Content.ReadAsByteArrayAsync()).Length);
+    }
 }

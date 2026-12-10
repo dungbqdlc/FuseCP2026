@@ -56,6 +56,36 @@ Production settings (environment variables): `ConnectionStrings__Panel`, `Panel_
 PostgreSQL schema changes go through EF Core migrations in `src/OpenHost.Panel/Data/Migrations`
 (`dotnet ef migrations add <Name> --project src/OpenHost.Panel`).
 
+## Install the panel directly on Linux (no Docker)
+
+The panel runs as a self-contained binary under systemd; no .NET runtime or Docker is needed on the target.
+
+```bash
+# On a build machine (.NET 10 SDK + Node 20+): builds UI, panel and all three agents
+deploy/build-panel.sh linux-x64            # -> artifacts/openhost-panel-linux-x64.tar.gz
+
+# On the panel server (Ubuntu/Debian or RHEL-family), as root
+tar xzf openhost-panel-linux-x64.tar.gz && cd openhost-panel-linux-x64
+./install-panel.sh --url https://panel.example.com:8443 \
+    [--port 8443] [--cert fullchain.pem --key privkey.pem] \
+    [--db-host localhost --db-name openhost --db-user openhost --db-password ...] \
+    [--admin-password ...] [--no-start]
+```
+
+First install: installs PostgreSQL if missing and creates the database and role, creates a self-signed
+certificate unless `--cert/--key` are given, writes settings to `/etc/openhost/panel.env` (0640, root:openhost),
+and prints the generated admin password once. The service `openhost-panel` runs as user `openhost`
+(`CAP_NET_BIND_SERVICE` lets it use port 443).
+
+| Path | Content |
+|---|---|
+| `/opt/openhost-panel` | binaries (previous version kept in `/opt/openhost-panel.old`) |
+| `/etc/openhost/panel.env` | settings: DB connection, JWT key, URL, certificate paths |
+| `/var/lib/openhost` | data dir: agent CA key, Data Protection keys, `downloads/` with agent binaries (back it up) |
+
+Upgrade: build a new package and run `./install-panel.sh` again; `panel.env` and data are kept, migrations run at start.
+Logs: `journalctl -u openhost-panel -f`.
+
 ## Agent
 
 ```bash

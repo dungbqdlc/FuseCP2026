@@ -17,6 +17,7 @@ public sealed class PanelFactory : WebApplicationFactory<OpenHost.Panel.PanelOpt
     public const string AdminPassword = "admin-password-123";
     public const string ClientCertHeader = "X-Test-Client-Cert";
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "openhost-tests-" + Guid.NewGuid().ToString("N"));
+    public string DataDir => Path.Combine(_dir, "data");
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
