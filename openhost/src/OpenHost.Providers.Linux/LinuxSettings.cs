@@ -39,6 +39,32 @@ public sealed class NginxSettings
     public string PhpSocketDir { get; set; } = "/run/php";
     public string[] PhpTestCommand { get; set; } = ["php-fpm{v}", "-t"];
     public string[] PhpReloadCommand { get; set; } = ["systemctl", "reload", "php{v}-fpm"];
+    public WafSettings Waf { get; set; } = new();
+}
+
+/// <summary>
+/// ModSecurity v3 + OWASP Core Rule Set (Debian/Ubuntu: libnginx-mod-http-modsecurity modsecurity-crs).
+/// Rules are loaded once at http level; each site only switches the engine on, in blocking or log-only mode.
+/// </summary>
+public sealed class WafSettings
+{
+    public bool Enabled { get; set; }
+    /// <summary>Base ModSecurity config shipped with the module (request body limits, audit log...).</summary>
+    public string ModSecurityConfig { get; set; } = "/etc/nginx/modsecurity.conf";
+    /// <summary>
+    /// OWASP CRS files, in load order. libmodsecurity v3 has no IncludeOptional, so a plain path
+    /// that does not exist is skipped; a path with a wildcard is always included.
+    /// Defaults match the Debian/Ubuntu modsecurity-crs package.
+    /// </summary>
+    public string[] CrsIncludes { get; set; } =
+    [
+        "/etc/modsecurity/crs/crs-setup.conf",
+        "/etc/modsecurity/crs/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf",
+        "/usr/share/modsecurity-crs/rules/*.conf",
+        "/etc/modsecurity/crs/RESPONSE-999-EXCLUSION-RULES-AFTER-CRS.conf",
+    ];
+    /// <summary>Rules file OpenHost writes (base config + engine on + CRS).</summary>
+    public string RulesFile { get; set; } = "/etc/nginx/openhost-waf.conf";
 }
 
 public sealed class CertbotSettings

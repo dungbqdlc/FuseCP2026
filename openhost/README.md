@@ -86,6 +86,11 @@ Linux web + database server:
 }
 ```
 
+WAF (ModSecurity v3 + OWASP CRS) on nginx: install `libnginx-mod-http-modsecurity modsecurity-crs`
+(Debian/Ubuntu), then add `"waf": { "enabled": true }` inside the `nginx` section. Each website can then be
+switched between `off`, `detect` (log only, matches go to the site's error log) and `on` (block with 403).
+CRS file paths can be changed with `waf.crsIncludes`.
+
 Dedicated MariaDB server: `{ "mariaDb": { "enabled": true } }`. MariaDB must listen on the network
 (`bind-address = 0.0.0.0`). Database users are created only for the web server's IP addresses.
 

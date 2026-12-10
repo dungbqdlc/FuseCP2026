@@ -15,22 +15,24 @@ public sealed class WebSiteApplyHandler(IOsManager os, IWebServer web, ICertific
     public async Task<JobOutcome> HandleAsync(JsonElement payload, CancellationToken ct)
     {
         var p = PayloadJson.Deserialize<WebSiteApply>(payload);
-        var spec = await BuildSpecAsync(os, web, certs, p.SiteId, p.SystemUser, p.Domains, p.PhpVersion, p.Enabled, p.Tls, p.ForceHttps, ct);
+        var spec = await BuildSpecAsync(os, web, certs, p.SiteId, p.SystemUser, p.Domains, p.PhpVersion, p.Enabled, p.Tls, p.ForceHttps, ct, p.Waf);
         await web.ApplySiteAsync(spec, ct);
         return JobOutcome.Ok(new { documentRoot = spec.DocumentRoot, tls = spec.TlsCertificatePath is not null });
     }
 
     internal static async Task<WebSiteSpec> BuildSpecAsync(IOsManager os, IWebServer web, ICertificateManager? certs,
-        string siteId, string systemUser, string[] domains, string? php, bool enabled, bool tls, bool forceHttps, CancellationToken ct)
+        string siteId, string systemUser, string[] domains, string? php, bool enabled, bool tls, bool forceHttps, CancellationToken ct, string? waf = null)
     {
         Names.Require(domains.Length > 0, "domains");
+        waf ??= WafModes.Off;
+        Names.Require(WafModes.IsValid(waf), "WAF mode");
         await os.EnsureSystemUserAsync(systemUser, ct);
         var root = web.DocumentRootFor(systemUser, domains[0]);
         var isNew = !Directory.Exists(root);
         await os.EnsureDirectoryAsync(root, systemUser, ct);
         if (isNew) await os.WriteOwnedFileAsync(Path.Combine(root, "index.html"), WelcomePage(domains[0]), systemUser, ct);
         var cert = tls ? certs?.Find(siteId, domains[0]) : null;
-        return new WebSiteSpec(siteId, systemUser, domains, php, enabled, root, cert?.CertificatePath, cert?.KeyPath, cert is not null && forceHttps);
+        return new WebSiteSpec(siteId, systemUser, domains, php, enabled, root, cert?.CertificatePath, cert?.KeyPath, cert is not null && forceHttps, waf);
     }
 
     private static string WelcomePage(string domain) =>
@@ -65,7 +67,7 @@ public sealed class SslIssueHandler(IOsManager os, IWebServer web, ICertificateM
     {
         var p = PayloadJson.Deserialize<WebSslIssue>(payload);
         // Make sure the site answers HTTP on all names first: the ACME challenge is served from its root.
-        var plain = await WebSiteApplyHandler.BuildSpecAsync(os, web, null, p.SiteId, p.SystemUser, p.Domains, p.PhpVersion, true, false, false, ct);
+        var plain = await WebSiteApplyHandler.BuildSpecAsync(os, web, null, p.SiteId, p.SystemUser, p.Domains, p.PhpVersion, true, false, false, ct, p.Waf);
         await web.ApplySiteAsync(plain, ct);
         var cert = await certs.IssueAsync(p.SiteId, p.Domains, plain.DocumentRoot, ct);
         await web.ApplySiteAsync(plain with { TlsCertificatePath = cert.CertificatePath, TlsKeyPath = cert.KeyPath, ForceHttps = p.ForceHttps }, ct);

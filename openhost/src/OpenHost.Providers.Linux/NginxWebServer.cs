@@ -53,7 +53,10 @@ public sealed class NginxWebServer(NginxSettings settings, OsSettings os, IComma
             }
         }
 
-        // 2. nginx server block.
+        // 2. WAF rules loaded at http level (once per server), if this site wants them.
+        if (site.Waf != WafModes.Off) await EnsureWafAsync(ct);
+
+        // 3. nginx server block.
         var conf = ConfPath(site.SiteId);
         var previous = FileUtil.ReadOrNull(conf);
         var rendered = RenderServerBlock(site, site.PhpVersion is null ? null : SocketPath(site.SiteId), settings.LogDir, settings.ListenIPv6);
@@ -61,6 +64,36 @@ public sealed class NginxWebServer(NginxSettings settings, OsSettings os, IComma
         await FileUtil.WriteAtomicAsync(conf, rendered, ct);
         try { await run.RunCheckedAsync(settings.TestCommand, ct); }
         catch { FileUtil.Restore(conf, previous); throw; }
+        await run.RunCheckedAsync(settings.ReloadCommand, ct);
+    }
+
+    internal string WafHttpConf => PosixPath.Combine(settings.ConfDir, "00-openhost-waf.conf");
+
+    internal string RenderWafRules()
+    {
+        var sb = new System.Text.StringBuilder();
+        sb.Append("# Managed by OpenHost. ModSecurity base config + OWASP CRS, engine on (sites may switch to DetectionOnly).\n");
+        sb.Append($"Include {settings.Waf.ModSecurityConfig}\n");
+        sb.Append("SecRuleEngine On\n");
+        foreach (var inc in settings.Waf.CrsIncludes)
+            if (inc.Contains('*') || File.Exists(inc)) sb.Append($"Include {inc}\n");
+        return sb.ToString();
+    }
+
+    /// <summary>Writes the shared rules file and loads it at http level; the module stays off until a site turns it on.</summary>
+    internal async Task EnsureWafAsync(CancellationToken ct)
+    {
+        if (!settings.Waf.Enabled) throw new InvalidOperationException("The WAF is not enabled on this server.");
+        var rules = settings.Waf.RulesFile;
+        var http = WafHttpConf;
+        var (oldRules, oldHttp) = (FileUtil.ReadOrNull(rules), FileUtil.ReadOrNull(http));
+        var newRules = RenderWafRules();
+        var newHttp = $"# Managed by OpenHost.\nmodsecurity_rules_file {rules};\n";
+        if (oldRules == newRules && oldHttp == newHttp) return;
+        await FileUtil.WriteAtomicAsync(rules, newRules, ct);
+        await FileUtil.WriteAtomicAsync(http, newHttp, ct);
+        try { await run.RunCheckedAsync(settings.TestCommand, ct); }
+        catch { FileUtil.Restore(rules, oldRules); FileUtil.Restore(http, oldHttp); throw; }
         await run.RunCheckedAsync(settings.ReloadCommand, ct);
     }
 
@@ -91,6 +124,7 @@ public sealed class NginxWebServer(NginxSettings settings, OsSettings os, IComma
         Names.Require(Names.IsSystemUser(s.SystemUser), "system user");
         Names.Require(s.Domains.Count > 0 && s.Domains.All(Names.IsDomain), "domain");
         Names.Require(s.PhpVersion is null || Names.IsPhpVersion(s.PhpVersion), "PHP version");
+        Names.Require(WafModes.IsValid(s.Waf), "WAF mode");
         Names.Require(!s.DocumentRoot.Contains("..") && s.DocumentRoot.StartsWith('/') && !s.DocumentRoot.Any(c => char.IsWhiteSpace(c) || c is ';' or '{' or '}' or '"' or '\''), "document root");
         if (s.TlsCertificatePath is not null || s.TlsKeyPath is not null)
             Names.Require(IsPlainPath(s.TlsCertificatePath) && IsPlainPath(s.TlsKeyPath), "certificate path");
@@ -121,15 +155,23 @@ public sealed class NginxWebServer(NginxSettings settings, OsSettings os, IComma
     internal static string RenderServerBlock(WebSiteSpec s, string? phpSocket, string logDir, bool ipv6 = true)
     {
         var names = string.Join(' ', s.Domains);
+        // ModSecurity reports rule matches that did not block at "info"; in log-only mode raise the
+        // site's error log to info so the would-be blocks are visible to the customer.
+        var errLevel = s.Waf == WafModes.Detect ? " info" : "";
         var logs = $"""
                 access_log {logDir}/openhost-{s.SiteId}.access.log;
-                error_log {logDir}/openhost-{s.SiteId}.error.log;
+                error_log {logDir}/openhost-{s.SiteId}.error.log{errLevel};
             """;
         var body = new StringBuilder();
         body.AppendLine($"    root {s.DocumentRoot};");
         body.AppendLine(phpSocket is null ? "    index index.html index.htm;" : "    index index.php index.html index.htm;");
         body.AppendLine(logs);
         body.AppendLine("    client_max_body_size 64m;");
+        if (s.Waf != WafModes.Off)
+        {
+            body.AppendLine("    modsecurity on;");
+            if (s.Waf == WafModes.Detect) body.AppendLine("    modsecurity_rules 'SecRuleEngine DetectionOnly';");
+        }
         body.AppendLine("    location ^~ /.well-known/acme-challenge/ { default_type text/plain; try_files $uri =404; }");
         body.AppendLine("    location ~ /\\.(?!well-known) { deny all; }");
         if (!s.Enabled)

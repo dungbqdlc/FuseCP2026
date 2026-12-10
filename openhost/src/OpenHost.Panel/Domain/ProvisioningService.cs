@@ -14,7 +14,7 @@ public class ProvisioningException(string field, string message, int status = 40
     public int Status { get; } = status;
 }
 
-public record WebsiteProps(string SiteId, string[] Domains, string? PhpVersion, bool Enabled, bool Tls, bool ForceHttps);
+public record WebsiteProps(string SiteId, string[] Domains, string? PhpVersion, bool Enabled, bool Tls, bool ForceHttps, string? Waf = null);
 public record DatabaseProps(string User, string? Host = null);
 public record DnsZoneProps(DnsRecord[] Records);
 public record FtpProps(string Folder);
@@ -123,12 +123,13 @@ public class ProvisioningService(PanelDbContext db, QuotaService quotas, JobServ
         return site;
     }
 
-    public async Task<ServiceItem> UpdateWebsiteAsync(Guid packageId, Guid itemId, string[] aliases, string? php, bool enabled, bool forceHttps, Guid actor)
+    public async Task<ServiceItem> UpdateWebsiteAsync(Guid packageId, Guid itemId, string[] aliases, string? php, bool enabled, bool forceHttps, Guid actor, string? waf = null)
     {
         var (pkg, site, server) = await LoadItemAsync(packageId, itemId, Quotas.WebSites);
         var old = Props<WebsiteProps>(site);
         var domains = NormalizeDomains(old.Domains[0], aliases);
         ValidatePhp(server, php);
+        waf = ValidateWaf(server, waf ?? old.Waf);
 
         var current = await db.ServiceItems.Where(i => i.ParentItemId == site.Id && i.ItemType == Quotas.WebDomains).ToListAsync();
         var added = domains.Except(current.Select(c => c.Name)).ToArray();
@@ -142,7 +143,7 @@ public class ProvisioningService(PanelDbContext db, QuotaService quotas, JobServ
             db.ServiceItems.Add(new ServiceItem { PackageId = pkg.Id, ItemType = Quotas.WebDomains, Name = d, ParentItemId = site.Id, ServerId = server.Id, Status = ItemStatus.Active });
 
         // New names are not on the certificate yet: TLS stays on, but the next "Issue SSL" covers them.
-        var props = old with { Domains = domains, PhpVersion = php, Enabled = enabled, ForceHttps = forceHttps };
+        var props = old with { Domains = domains, PhpVersion = php, Enabled = enabled, ForceHttps = forceHttps, Waf = waf };
         site.PropertiesJson = ToJson(props);
         site.Status = ItemStatus.Provisioning;
         await SaveWithJobAsync(server, JobTypes.WebSiteApply, ApplyPayload(pkg, props), actor, site);
@@ -157,7 +158,7 @@ public class ProvisioningService(PanelDbContext db, QuotaService quotas, JobServ
         site.PropertiesJson = ToJson(props);
         site.Status = ItemStatus.Provisioning;
         await SaveWithJobAsync(server, JobTypes.WebSslIssue,
-            new WebSslIssue(props.SiteId, SystemUserFor(pkg.Id), props.Domains, props.PhpVersion, forceHttps), actor, site);
+            new WebSslIssue(props.SiteId, SystemUserFor(pkg.Id), props.Domains, props.PhpVersion, forceHttps, props.Waf), actor, site);
         return site;
     }
 
@@ -170,7 +171,7 @@ public class ProvisioningService(PanelDbContext db, QuotaService quotas, JobServ
     }
 
     private static WebSiteApply ApplyPayload(Package pkg, WebsiteProps p) =>
-        new(p.SiteId, SystemUserFor(pkg.Id), p.Domains, p.PhpVersion, p.Enabled, p.Tls, p.ForceHttps);
+        new(p.SiteId, SystemUserFor(pkg.Id), p.Domains, p.PhpVersion, p.Enabled, p.Tls, p.ForceHttps, p.Waf);
 
     private static string[] NormalizeDomains(string primary, string[] aliases)
     {
@@ -179,6 +180,16 @@ public class ProvisioningService(PanelDbContext db, QuotaService quotas, JobServ
         if (bad is not null) throw new ProvisioningException("domain", $"'{bad}' is not a valid domain name.");
         if (all.Length > 50) throw new ProvisioningException("domain", "At most 50 domains per website.");
         return all;
+    }
+
+    /// <summary>Normalises the WAF mode; anything but "off" needs a server whose agent reported the "waf" capability.</summary>
+    private static string ValidateWaf(Server server, string? waf)
+    {
+        waf = (waf ?? WafModes.Off).Trim().ToLowerInvariant();
+        if (!WafModes.IsValid(waf)) throw new ProvisioningException("waf", "WAF mode must be off, detect or on.");
+        if (waf != WafModes.Off && !(server.Capabilities ?? "").Split(',').Contains(Capabilities.Waf))
+            throw new ProvisioningException("waf", $"Server {server.Name} does not offer a web application firewall.", 409);
+        return waf;
     }
 
     private static void ValidatePhp(Server server, string? php)

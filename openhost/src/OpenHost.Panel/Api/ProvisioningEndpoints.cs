@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using OpenHost.Contracts;
 using OpenHost.Contracts.Payloads;
 using OpenHost.Panel.Data;
 using OpenHost.Panel.Domain;
@@ -22,7 +23,8 @@ public record PackageDetailDto(PackageDto Package, string PlanName, string? Serv
     string? ServerIp, string SystemUser, string[] PhpVersions, string[] Features, QuotaUsageDto[] Quotas, PackageServerDto[] Servers);
 
 public record CreateWebsiteRequest(string Domain, string[]? Aliases, string? PhpVersion);
-public record UpdateWebsiteRequest(string[]? Aliases, string? PhpVersion, bool Enabled, bool ForceHttps);
+/// <param name="Waf">"off", "detect" (log only) or "on" (block); null keeps the current mode.</param>
+public record UpdateWebsiteRequest(string[]? Aliases, string? PhpVersion, bool Enabled, bool ForceHttps, string? Waf = null);
 public record IssueSslRequest(bool ForceHttps);
 /// <param name="Engine">"mysql" (default) or "mssql".</param>
 public record CreateDatabaseRequest(string Name, string Password, string? Engine = null);
@@ -69,10 +71,11 @@ public static class ProvisioningEndpoints
                 .Select(x => new PackageServerDto(x.Kind, x.Server!.Id, x.Server.Name, x.Server.Os, x.Server.Status == ServerStatus.Online, Ip(x.Server)))
                 .ToArray();
             // A feature counts only when the server responsible for that kind of service offers it.
-            var features = servers
+            string[] features = servers
                 .SelectMany(sv => Caps(ProvisioningService.ServerFor(p, sv.Kind)).Where(c => c.Contains('.') && !c.StartsWith("system.") && !c.StartsWith("php:") && ServiceKinds.OfJob(c) == sv.Kind))
                 .Distinct().Order().ToArray();
             var web = ProvisioningService.ServerFor(p, ServiceKinds.Web);
+            if (Caps(web).Contains(Capabilities.Waf)) features = [.. features, Capabilities.Waf];
             return new PackageDetailDto(PackageDto.From(p), p.Plan!.Name, web?.Name, web?.Os, web?.Status == ServerStatus.Online, Ip(web),
                 ProvisioningService.SystemUserFor(p.Id),
                 Caps(web).Where(c => c.StartsWith("php:")).Select(c => c[4..]).Order().ToArray(),
@@ -89,7 +92,7 @@ public static class ProvisioningEndpoints
         g.MapPost("/websites", async (Guid packageId, CreateWebsiteRequest r, ClaimsPrincipal u, ProvisioningService svc) =>
             Created(await svc.CreateWebsiteAsync(packageId, r.Domain ?? "", r.Aliases ?? [], Empty(r.PhpVersion), u.Id())));
         g.MapPut("/websites/{itemId:guid}", async (Guid packageId, Guid itemId, UpdateWebsiteRequest r, ClaimsPrincipal u, ProvisioningService svc) =>
-            Results.Ok(ServiceItemDto.From(await svc.UpdateWebsiteAsync(packageId, itemId, r.Aliases ?? [], Empty(r.PhpVersion), r.Enabled, r.ForceHttps, u.Id()))));
+            Results.Ok(ServiceItemDto.From(await svc.UpdateWebsiteAsync(packageId, itemId, r.Aliases ?? [], Empty(r.PhpVersion), r.Enabled, r.ForceHttps, u.Id(), r.Waf))));
         g.MapPost("/websites/{itemId:guid}/ssl", async (Guid packageId, Guid itemId, IssueSslRequest r, ClaimsPrincipal u, ProvisioningService svc) =>
             Results.Ok(ServiceItemDto.From(await svc.IssueSslAsync(packageId, itemId, r.ForceHttps, u.Id()))));
         g.MapDelete("/websites/{itemId:guid}", async (Guid packageId, Guid itemId, bool? removeFiles, ClaimsPrincipal u, ProvisioningService svc) =>

@@ -33,6 +33,7 @@ public sealed class IisWebServer(IisSettings settings, WindowsOsManager os, ICom
         Names.Require(Names.IsSiteId(site.SiteId), "site id");
         Names.Require(site.Domains.Count > 0 && site.Domains.All(Names.IsDomain), "domain");
         if (!WinPath.IsInside(site.DocumentRoot, os.HomeOf(site.SystemUser))) throw new ArgumentException("Document root must be inside the account's home.");
+        if (site.Waf != WafModes.Off) throw new NotSupportedException("The WAF is only available on Linux (nginx + ModSecurity) for now.");
         string? php = null;
         if (site.PhpVersion is not null && !settings.PhpVersions.TryGetValue(site.PhpVersion, out php))
             throw new ArgumentException($"PHP {site.PhpVersion} is not installed on this server.");

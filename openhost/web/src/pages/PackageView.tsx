@@ -11,10 +11,16 @@ import { api, del, genPassword, post, put, type DnsRecord, type PackageDetail, t
 import { QUOTAS, SERVICE_KINDS, limitText, quotaLabel } from '../quotas'
 import { OsIcon } from './common'
 
-type SiteProps = { siteId: string; domains: string[]; phpVersion: string; enabled: boolean; tls: boolean; forceHttps: boolean }
+type SiteProps = { siteId: string; domains: string[]; phpVersion: string; enabled: boolean; tls: boolean; forceHttps: boolean; waf?: string }
 type DbProps = { user: string; host?: string }
 type ZoneProps = { records: DnsRecord[] }
 type FtpProps = { folder?: string }
+
+const WAF_MODES = [
+  { value: 'off', label: 'Tắt' },
+  { value: 'detect', label: 'Chỉ ghi log' },
+  { value: 'on', label: 'Bật (chặn)' },
+]
 
 const ITEM_STATUS = {
   Provisioning: { status: 'processing', text: 'Đang tạo' },
@@ -176,6 +182,11 @@ function WebsitesTab({ base, detail, reload, items }: TabProps<SiteProps>) {
   const [editForm] = Form.useForm()
   const sslReady = detail.features.includes('web.ssl.issue')
   const phpOptions = detail.phpVersions.map(v => ({ value: v, label: `PHP ${v}` }))
+  const wafReady = detail.features.includes('waf')
+  const setWaf = (s: ServiceItem<SiteProps>, waf: string) => run(() => put(`${base}/websites/${s.id}`, {
+    aliases: s.properties.domains.filter(d => d !== s.name), phpVersion: s.properties.phpVersion,
+    enabled: s.properties.enabled, forceHttps: s.properties.forceHttps, waf,
+  }), `WAF: ${WAF_MODES.find(m => m.value === waf)?.label}`)
 
   async function run(fn: () => Promise<unknown>, ok: string) {
     try { await fn(); message.success(ok); await reload(); return true } catch (e) { message.error(errText(e)); return false }
@@ -201,6 +212,10 @@ function WebsitesTab({ base, detail, reload, items }: TabProps<SiteProps>) {
           { title: 'SSL', width: 150, render: (_, s) => s.properties.tls
             ? <Tag icon={<SafetyCertificateOutlined />} color="success">{s.properties.forceHttps ? 'HTTPS bắt buộc' : 'Đã cài'}</Tag>
             : <Tag>Chưa có</Tag> },
+          ...(wafReady ? [{ title: <Tooltip title="Tường lửa ứng dụng web (ModSecurity + OWASP CRS)">WAF</Tooltip>, width: 150,
+            render: (_: unknown, s: ServiceItem<SiteProps>) => (
+              <Select size="small" style={{ width: 130 }} value={s.properties.waf ?? 'off'} options={WAF_MODES}
+                disabled={s.status !== 'Active'} onChange={v => setWaf(s, v)} />) }] : []),
           { title: 'Trạng thái', render: (_, s) => <ItemState item={s} />, width: 130 },
           { title: '', width: 170, align: 'right', render: (_, s) => (
             <Space>
@@ -213,7 +228,7 @@ function WebsitesTab({ base, detail, reload, items }: TabProps<SiteProps>) {
                 setEditing(s)
                 editForm.setFieldsValue({
                   aliases: s.properties.domains.filter(d => d !== s.name), phpVersion: s.properties.phpVersion,
-                  enabled: s.properties.enabled, forceHttps: s.properties.forceHttps,
+                  enabled: s.properties.enabled, forceHttps: s.properties.forceHttps, waf: s.properties.waf ?? 'off',
                 })
               }} />
               <Popconfirm title="Xóa website?" description="Cấu hình web sẽ bị gỡ. Tệp tin được giữ lại." okText="Xóa" okButtonProps={{ danger: true }}
@@ -255,6 +270,12 @@ function WebsitesTab({ base, detail, reload, items }: TabProps<SiteProps>) {
             <Form.Item name="enabled" label="Đang hoạt động" valuePropName="checked"><Switch /></Form.Item>
             <Form.Item name="forceHttps" label="Bắt buộc HTTPS" valuePropName="checked"><Switch disabled={!editing?.properties.tls} /></Form.Item>
           </Space>
+          {wafReady
+            ? <Form.Item name="waf" label="Tường lửa WAF (ModSecurity + OWASP CRS)"
+                extra="Chỉ ghi log: phát hiện và ghi nhật ký tấn công nhưng không chặn. Bật: chặn yêu cầu độc hại (HTTP 403).">
+                <Select options={WAF_MODES} />
+              </Form.Item>
+            : <Form.Item name="waf" hidden><Input /></Form.Item>}
         </Form>
       </Modal>
     </>

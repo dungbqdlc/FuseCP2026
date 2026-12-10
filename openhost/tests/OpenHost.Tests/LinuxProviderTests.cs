@@ -39,6 +39,54 @@ public class LinuxProviderTests : IDisposable
         new("a1b2c3d4e5f60718", "oh0123456789ab", ["example.vn", "www.example.vn"], php, true, "/var/www/openhost/oh0123456789ab/example.vn/public_html");
 
     [Fact]
+    public void Waf_modes_render_modsecurity_directives()
+    {
+        Assert.DoesNotContain("modsecurity", NginxWebServer.RenderServerBlock(Site(), null, "/var/log/nginx"));
+        var on = NginxWebServer.RenderServerBlock(Site() with { Waf = "on" }, null, "/var/log/nginx");
+        Assert.Contains("modsecurity on;", on);
+        Assert.DoesNotContain("DetectionOnly", on);
+        var detect = NginxWebServer.RenderServerBlock(Site() with { Waf = "detect" }, null, "/var/log/nginx");
+        Assert.Contains("modsecurity on;", detect);
+        Assert.Contains("modsecurity_rules 'SecRuleEngine DetectionOnly';", detect);
+        Assert.Contains(".error.log info;", detect);
+        Assert.DoesNotContain(".error.log info;", on);
+    }
+
+    [Fact]
+    public async Task Waf_rules_are_loaded_once_and_rolled_back_when_nginx_rejects_them()
+    {
+        var run = new FakeRunner();
+        var (web, s) = Nginx(run);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => web.ApplySiteAsync(Site(null) with { Waf = "on" }, CancellationToken.None)); // WAF not enabled
+
+        var setup = PosixPath.Combine(_root, "crs-setup.conf");
+        Directory.CreateDirectory(_root);
+        File.WriteAllText(setup, "# crs setup");
+        s.Waf = new WafSettings
+        {
+            Enabled = true, RulesFile = PosixPath.Combine(_root, "openhost-waf.conf"),
+            CrsIncludes = [setup, PosixPath.Combine(_root, "missing-exclusions.conf"), "/usr/share/modsecurity-crs/rules/*.conf"],
+        };
+        await web.ApplySiteAsync(Site(null) with { Waf = "on" }, CancellationToken.None);
+        var rules = File.ReadAllText(s.Waf.RulesFile);
+        Assert.Contains($"Include {setup}", rules);
+        Assert.Contains("Include /usr/share/modsecurity-crs/rules/*.conf", rules);
+        Assert.DoesNotContain("missing-exclusions", rules); // libmodsecurity has no IncludeOptional
+        Assert.DoesNotContain("IncludeOptional", rules);
+        Assert.Contains($"modsecurity_rules_file {s.Waf.RulesFile};", File.ReadAllText(web.WafHttpConf));
+        Assert.Contains("modsecurity on;", File.ReadAllText(web.ConfPath("a1b2c3d4e5f60718")));
+
+        // A broken module install: nginx -t fails, so both WAF files are restored (here: removed).
+        File.Delete(s.Waf.RulesFile); File.Delete(web.WafHttpConf);
+        var failing = new FakeRunner((file, args) => file == "nginx" && args.Contains("-t"));
+        var (web2, s2) = Nginx(failing);
+        s2.Waf = s.Waf;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => web2.ApplySiteAsync(Site(null) with { Waf = "detect", SiteId = "b1b2c3d4e5f60718" }, CancellationToken.None));
+        Assert.False(File.Exists(s.Waf.RulesFile));
+        Assert.False(File.Exists(web2.WafHttpConf));
+    }
+
+    [Fact]
     public void Php_site_renders_server_block_and_pool()
     {
         var conf = NginxWebServer.RenderServerBlock(Site(), "/run/php/openhost-a1b2c3d4e5f60718.sock", "/var/log/nginx");

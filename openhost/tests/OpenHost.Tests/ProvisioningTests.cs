@@ -67,6 +67,12 @@ public class ProvisioningTests : IClassFixture<PanelFactory>
         var second = await s.Customer.PostAsJsonAsync($"/api/packages/{s.PackageId}/websites", new CreateWebsiteRequest("other.vn", null, null), Json.Options);
         Assert.Equal(HttpStatusCode.Conflict, second.StatusCode);
 
+        // This server never reported a WAF, so it cannot be switched on.
+        var noWaf = await s.Customer.PutAsJsonAsync($"/api/packages/{s.PackageId}/websites/{site.Id}", new UpdateWebsiteRequest([], "8.3", true, false, "on"), Json.Options);
+        Assert.Equal(HttpStatusCode.Conflict, noWaf.StatusCode);
+        var badWaf = await s.Customer.PutAsJsonAsync($"/api/packages/{s.PackageId}/websites/{site.Id}", new UpdateWebsiteRequest([], "8.3", true, false, "maybe"), Json.Options);
+        Assert.Equal(HttpStatusCode.BadRequest, badWaf.StatusCode);
+
         // PHP version the server does not have.
         var badPhp = await s.Customer.PutAsJsonAsync($"/api/packages/{s.PackageId}/websites/{site.Id}", new UpdateWebsiteRequest([], "5.6", true, false), Json.Options);
         Assert.Equal(HttpStatusCode.BadRequest, badPhp.StatusCode);
@@ -236,5 +242,39 @@ public class ProvisioningTests : IClassFixture<PanelFactory>
         var zonePayload = await Wait.ForAsync(() => Task.FromResult(dns[JobTypes.DnsZoneApply].Payloads.TryPeek(out var z) ? z : null));
         var a = JsonDocument.Parse(zonePayload).RootElement.GetProperty("records").EnumerateArray().First(r => r.GetProperty("type").GetString() == "A");
         Assert.Contains(a.GetProperty("content").GetString(), webIps);
+    }
+
+    [Fact]
+    public async Task Customer_switches_waf_modes_on_a_server_that_offers_it()
+    {
+        var admin = await _f.LoginAsync();
+        var web = new RecordingHandler(JobTypes.WebSiteApply);
+        await using var agent = await TestAgent.StartAsync(_f, admin, "waf-web", [web], ["php:8.3", Capabilities.Waf]);
+        var plan = (await (await admin.PostAsJsonAsync("/api/plans", new CreatePlanRequest("plan-waf", agent.ServerId, [new(Quotas.WebSites, 1), new(Quotas.WebDomains, 2)]), Json.Options))
+            .Content.ReadFromJsonAsync<PlanDto>(Json.Options))!;
+        var cust = await _f.CreateUserAsync(admin, "cust-waf", UserRole.Customer);
+        var pkg = (await (await admin.PostAsJsonAsync("/api/packages", new CreatePackageRequest("pkg-waf", cust.Id, plan.Id), Json.Options))
+            .Content.ReadFromJsonAsync<PackageDto>(Json.Options))!;
+        var c = await _f.LoginAsync("cust-waf", "password-1234");
+        Assert.Contains(Capabilities.Waf, (await c.GetFromJsonAsync<PackageDetailDto>($"/api/packages/{pkg.Id}", Json.Options))!.Features);
+
+        var site = (await (await c.PostAsJsonAsync($"/api/packages/{pkg.Id}/websites", new CreateWebsiteRequest("waf-test.vn", null, "8.3"), Json.Options))
+            .Content.ReadFromJsonAsync<ServiceItemDto>(Json.Options))!;
+        await WaitItemAsync(c, pkg.Id, site.Id, ItemStatus.Active);
+
+        foreach (var mode in new[] { "detect", "on", "off" })
+        {
+            var r = await c.PutAsJsonAsync($"/api/packages/{pkg.Id}/websites/{site.Id}", new UpdateWebsiteRequest([], "8.3", true, false, mode), Json.Options);
+            Assert.Equal(HttpStatusCode.OK, r.StatusCode);
+            var item = await WaitItemAsync(c, pkg.Id, site.Id, ItemStatus.Active);
+            Assert.Equal(mode, item.Properties.GetProperty("waf").GetString());
+            await Wait.ForAsync(() => Task.FromResult(web.Payloads.Any(p => JsonDocument.Parse(p).RootElement.GetProperty("waf").GetString() == mode) ? "ok" : null));
+        }
+        // Omitting the mode keeps it.
+        await c.PutAsJsonAsync($"/api/packages/{pkg.Id}/websites/{site.Id}", new UpdateWebsiteRequest([], "8.3", true, false, "on"), Json.Options);
+        await WaitItemAsync(c, pkg.Id, site.Id, ItemStatus.Active);
+        await c.PutAsJsonAsync($"/api/packages/{pkg.Id}/websites/{site.Id}", new UpdateWebsiteRequest([], "8.3", false, false), Json.Options);
+        var kept = await WaitItemAsync(c, pkg.Id, site.Id, ItemStatus.Active);
+        Assert.Equal("on", kept.Properties.GetProperty("waf").GetString());
     }
 }

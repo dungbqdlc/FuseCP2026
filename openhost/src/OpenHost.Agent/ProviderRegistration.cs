@@ -43,7 +43,10 @@ public static class ProviderRegistration
         if (OperatingSystem.IsLinux())
         {
             var s = LoadLinuxSettings(dataDir);
-            return s.Nginx.Enabled ? s.Nginx.PhpVersions.Select(v => $"php:{v}") : [];
+            if (!s.Nginx.Enabled) return [];
+            var caps = s.Nginx.PhpVersions.Select(v => $"php:{v}").ToList();
+            if (s.Nginx.Waf.Enabled) caps.Add(Capabilities.Waf);
+            return caps;
         }
         if (OperatingSystem.IsWindows())
         {

@@ -25,6 +25,26 @@ public static class JobTypes
     public const string FtpAccountDelete = "ftp.account.delete";
 }
 
+/// <summary>Capability strings agents report besides job types.</summary>
+public static class Capabilities
+{
+    /// <summary>The web server can run a WAF (ModSecurity) per site.</summary>
+    public const string Waf = "waf";
+    public static string Php(string version) => $"php:{version}";
+}
+
+/// <summary>Web application firewall mode of a website.</summary>
+public static class WafModes
+{
+    public const string Off = "off";
+    /// <summary>Rules run and log matches, nothing is blocked (use to tune before blocking).</summary>
+    public const string Detect = "detect";
+    /// <summary>Matching requests are blocked with 403.</summary>
+    public const string On = "on";
+    public static readonly string[] All = [Off, Detect, On];
+    public static bool IsValid(string? m) => m is not null && All.Contains(m);
+}
+
 public static class AgentOs
 {
     public const string Linux = "linux";

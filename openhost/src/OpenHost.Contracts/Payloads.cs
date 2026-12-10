@@ -9,11 +9,12 @@ namespace OpenHost.Contracts.Payloads;
 /// <param name="SystemUser">OS account that owns the files and runs PHP for this package.</param>
 /// <param name="Domains">First entry is the primary domain.</param>
 /// <param name="PhpVersion">e.g. "8.3"; null serves static files only.</param>
-public sealed record WebSiteApply(string SiteId, string SystemUser, string[] Domains, string? PhpVersion, bool Enabled, bool Tls, bool ForceHttps);
+/// <param name="Waf">See <see cref="WafModes"/>; null means off.</param>
+public sealed record WebSiteApply(string SiteId, string SystemUser, string[] Domains, string? PhpVersion, bool Enabled, bool Tls, bool ForceHttps, string? Waf = null);
 
 public sealed record WebSiteDelete(string SiteId, string SystemUser, string PrimaryDomain, bool RemoveFiles);
 
-public sealed record WebSslIssue(string SiteId, string SystemUser, string[] Domains, string? PhpVersion, bool ForceHttps);
+public sealed record WebSslIssue(string SiteId, string SystemUser, string[] Domains, string? PhpVersion, bool ForceHttps, string? Waf = null);
 
 // Database payloads, shared by db.mysql.* and db.mssql.* jobs.
 /// <param name="Hosts">Hosts the user may connect from (MySQL account host part): "localhost" when the

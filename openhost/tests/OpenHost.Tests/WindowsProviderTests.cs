@@ -94,6 +94,7 @@ public class WindowsProviderTests : IDisposable
     {
         var (web, _) = Iis(new FakeRunner());
         await Assert.ThrowsAsync<ArgumentException>(() => web.ApplySiteAsync(Site(web, php: "5.6"), CancellationToken.None));
+        await Assert.ThrowsAsync<NotSupportedException>(() => web.ApplySiteAsync(Site(web) with { Waf = "on" }, CancellationToken.None));
         await Assert.ThrowsAsync<ArgumentException>(() => web.ApplySiteAsync(Site(web) with { DocumentRoot = @"C:\Windows\System32" }, CancellationToken.None));
         await Assert.ThrowsAsync<ArgumentException>(() => web.ApplySiteAsync(Site(web) with { DocumentRoot = Root + @"\oh0123456789ab\..\other" }, CancellationToken.None));
     }

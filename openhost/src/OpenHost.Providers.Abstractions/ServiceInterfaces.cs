@@ -13,7 +13,8 @@ public sealed record WebSiteSpec(
     string DocumentRoot,
     string? TlsCertificatePath = null,
     string? TlsKeyPath = null,
-    bool ForceHttps = false);
+    bool ForceHttps = false,
+    string Waf = "off");
 
 public interface IOsManager
 {
