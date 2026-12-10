@@ -279,13 +279,14 @@ public class ServerConfigTests : IDisposable
         foreach (var bad in new[] { @"Hosting", @"D:\a\..\b", @"\\server\share" })
             Assert.Throws<InvalidOperationException>(() => ProviderRegistration.CheckHostingRoot(bad, null, windows: true));
 
+        var win = OperatingSystem.IsWindows();
         var oldRoot = Path.Combine(_dir, "old");
         Directory.CreateDirectory(oldRoot);
-        var newRoot = "/data/hosting";
-        ProviderRegistration.CheckHostingRoot(newRoot, oldRoot, windows: false); // empty: allowed
-        Directory.CreateDirectory(Path.Combine(oldRoot, "u_acme"));
-        ProviderRegistration.CheckHostingRoot(oldRoot + "/", oldRoot, windows: false); // unchanged
-        var e = Assert.Throws<InvalidOperationException>(() => ProviderRegistration.CheckHostingRoot(newRoot, oldRoot, windows: false));
+        var newRoot = win ? @"D:\Hosting" : "/data/hosting";
+        ProviderRegistration.CheckHostingRoot(newRoot, oldRoot, win); // empty: allowed
+        Directory.CreateDirectory(Path.Combine(oldRoot, "ohacme"));
+        ProviderRegistration.CheckHostingRoot(oldRoot + Path.DirectorySeparatorChar, oldRoot, win); // unchanged
+        var e = Assert.Throws<InvalidOperationException>(() => ProviderRegistration.CheckHostingRoot(newRoot, oldRoot, win));
         Assert.Contains("Move its folders", e.Message);
     }
 
