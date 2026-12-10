@@ -16,6 +16,10 @@ public sealed class IisFtpServer(IisFtpSettings settings, IisSettings iis, Windo
     private Task<CommandResult> AppCmdTry(CancellationToken ct, params string[] args) => run.RunAsync(iis.AppCmd, args, ct: ct);
     private string Site => settings.SiteName;
 
+    /// <summary>"appcmd list vdir X" exits 0 even when nothing matches, so look for the exact identifier in its output.</summary>
+    private async Task<bool> VdirExistsAsync(string vdir, CancellationToken ct) =>
+        (await AppCmdTry(ct, "list", "vdir", $"/app.name:{Site}/")).StdOut.Contains($"VDIR \"{vdir}\"", StringComparison.OrdinalIgnoreCase);
+
     internal async Task EnsureSiteAsync(CancellationToken ct)
     {
         if ((await AppCmdTry(ct, "list", "site", Site)).Ok) return;
@@ -48,7 +52,7 @@ public sealed class IisFtpServer(IisFtpSettings settings, IisSettings iis, Windo
         await os.GrantModifyAsync(homePath, username, ct);
 
         var vdir = $"{Site}/LocalUser/{username}";
-        if ((await AppCmdTry(ct, "list", "vdir", vdir)).Ok)
+        if (await VdirExistsAsync(vdir, ct))
             await AppCmd(ct, "set", "vdir", vdir, $"/physicalPath:{homePath}");
         else
             await AppCmd(ct, "add", "vdir", $"/app.name:{Site}/", $"/path:/LocalUser/{username}", $"/physicalPath:{homePath}");
@@ -63,7 +67,7 @@ public sealed class IisFtpServer(IisFtpSettings settings, IisSettings iis, Windo
         Names.Require(Names.IsFtpUser(username), "FTP user");
         await AppCmdTry(ct, "set", "config", Site, "/section:system.ftpServer/security/authorization", $"/-[users='{username}']", "/commit:apphost");
         var vdir = $"{Site}/LocalUser/{username}";
-        if ((await AppCmdTry(ct, "list", "vdir", vdir)).Ok) await AppCmd(ct, "delete", "vdir", vdir);
+        if (await VdirExistsAsync(vdir, ct)) await AppCmd(ct, "delete", "vdir", vdir);
         await PowerShell.RunAsync(run, osSettings, $"Remove-LocalUser -Name {PowerShell.Quote(username)} -ErrorAction SilentlyContinue", ct);
     }
 }
