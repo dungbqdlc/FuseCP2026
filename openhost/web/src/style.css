@@ -1,0 +1,28 @@
+:root { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; color: #1f2328; background: #f6f8fa; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+button { background: #1f6feb; color: #fff; border: 0; border-radius: 6px; padding: 8px 14px; cursor: pointer; font: inherit; }
+button.link { background: none; color: #1f6feb; padding: 4px 6px; }
+input, select { padding: 8px 10px; border: 1px solid #d0d7de; border-radius: 6px; font: inherit; }
+pre { background: #0d1117; color: #e6edf3; padding: 12px; border-radius: 6px; overflow-x: auto; white-space: pre-wrap; word-break: break-all; }
+.card { background: #fff; border: 1px solid #d0d7de; border-radius: 8px; padding: 16px; margin: 16px 0; }
+.login { max-width: 360px; margin: 12vh auto; display: flex; flex-direction: column; gap: 12px; }
+.login label { display: flex; flex-direction: column; gap: 4px; }
+.layout header { display: flex; align-items: center; gap: 16px; padding: 12px 24px; background: #fff; border-bottom: 1px solid #d0d7de; }
+.layout nav { display: flex; gap: 4px; flex: 1; }
+.layout nav button { background: none; color: #1f2328; }
+.layout nav button.active { background: #ddf4ff; color: #0969da; }
+.me { color: #59636e; }
+main { padding: 24px; max-width: 1200px; }
+.inline { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; margin: 12px 0; }
+.grid label { display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
+table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid #d0d7de; border-radius: 8px; }
+th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #eaeef2; vertical-align: top; }
+th { font-weight: 600; background: #f6f8fa; }
+.actions { white-space: nowrap; }
+.muted { color: #59636e; font-size: 13px; }
+.error { color: #cf222e; }
+.badge { padding: 2px 8px; border-radius: 10px; font-size: 12px; background: #eaeef2; }
+.badge.online { background: #dafbe1; color: #1a7f37; }
+.badge.offline { background: #ffebe9; color: #cf222e; }

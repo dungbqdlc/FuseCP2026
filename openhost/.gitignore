@@ -1,0 +1,7 @@
+bin/
+obj/
+web/node_modules/
+src/OpenHost.Panel/data/
+# Built by `npm run build` in web/; only the install scripts are source.
+src/OpenHost.Panel/wwwroot/*
+!src/OpenHost.Panel/wwwroot/install/

@@ -1,0 +1,61 @@
+syntax = "proto3";
+
+option csharp_namespace = "OpenHost.Contracts.Agent";
+
+package openhost.agent.v1;
+
+// The agent opens this stream to the panel and keeps it open.
+// The panel never connects to the agent, so managed servers need no inbound port.
+service AgentGateway {
+  rpc Connect (stream AgentMessage) returns (stream PanelMessage);
+}
+
+message AgentMessage {
+  oneof body {
+    AgentHello hello = 1;
+    Heartbeat heartbeat = 2;
+    JobResult job_result = 3;
+  }
+}
+
+message PanelMessage {
+  oneof body {
+    Welcome welcome = 1;
+    JobRequest job = 2;
+  }
+}
+
+message AgentHello {
+  string agent_version = 1;
+  string hostname = 2;
+  string os = 3;              // "linux" | "windows"
+  string os_description = 4;
+  repeated string capabilities = 5; // job types this agent can run, e.g. "system.info"
+}
+
+message Heartbeat {
+  double cpu_percent = 1;
+  int64 memory_total_bytes = 2;
+  int64 memory_used_bytes = 3;
+  int64 disk_total_bytes = 4;
+  int64 disk_free_bytes = 5;
+}
+
+message Welcome {
+  string server_id = 1;
+  int32 heartbeat_seconds = 2;
+}
+
+message JobRequest {
+  string job_id = 1;
+  string type = 2;
+  string payload_json = 3;
+  int32 attempt = 4;
+}
+
+message JobResult {
+  string job_id = 1;
+  bool success = 2;
+  string result_json = 3;
+  string error = 4;
+}
