@@ -107,14 +107,24 @@ or add the option yourself). It installs and configures the services, then write
 ```bash
 # Linux (Debian/Ubuntu): web = nginx + PHP-FPM + Pure-FTPd + certbot, db = MariaDB, dns = PowerDNS (SQLite, API on 127.0.0.1)
 curl -fsSL https://PANEL/install/agent.sh | sudo bash -s -- --panel https://PANEL --token TOKEN \
-    --role web,db,dns [--php 8.3] [--email admin@example.vn] [--waf] [--ns ns1.example.vn,ns2.example.vn]
+    --role web,db,dns [--php 8.3] [--email admin@example.vn] [--waf] [--ns ns1.example.vn,ns2.example.vn] \
+    [--hosting-root /data/hosting]
 ```
 
 ```powershell
 # Windows: web = IIS + CGI + IIS FTP (PHP from C:\PHP\<version>), db = existing SQL Server (SYSTEM made sysadmin)
 & ([scriptblock]::Create((iwr -useb https://PANEL/install/agent.ps1))) -Panel https://PANEL -Token TOKEN `
-    -Role web,db [-Email admin@example.vn] [-SqlServer .\SQLEXPRESS]
+    -Role web,db [-Email admin@example.vn] [-SqlServer .\SQLEXPRESS] [-HostingRoot D:\Hosting] [-FtpRoot D:\Hosting-ftp]
 ```
+
+Website files live under `os.hostingRoot`: `<root>/<account>/<domain>/public_html`. The default is
+`/var/www/openhost` on Linux and `C:\inetpub\openhost` on Windows (IIS FTP site root `C:\inetpub\openhost-ftp`,
+or `<HostingRoot>-ftp`). Pick the folder when installing (`--hosting-root` / `-HostingRoot`, or the field in the
+install dialog), or set `"os": { "hostingRoot": "/data/hosting" }` in `providers.json` before creating websites.
+Folders are derived from the root each time a site is applied, so the agent refuses to change the root while the
+old one still holds accounts: move the account folders first (on Linux also `usermod -d NEWHOME USER` for each
+`oh*` account), then save `providers.json` and re-apply the websites; FTP accounts keep their old path until they
+are saved again.
 
 A db server without the web role makes MariaDB listen on all addresses (`--db-remote` forces it when web is on the
 same machine): allow port 3306 only from the web servers. PowerDNS listens on all addresses, or on the main IPv4 when

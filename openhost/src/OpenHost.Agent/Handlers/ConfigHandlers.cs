@@ -68,7 +68,7 @@ public sealed class ConfigSetHandler(ServerConfig config, Func<string?> restartA
         }
         if (p.Providers is not null)
         {
-            try { ProviderRegistration.Validate(p.Providers); }
+            try { ProviderRegistration.Validate(p.Providers, FileUtil.ReadOrNull(config.ProvidersPath) ?? "{}"); }
             catch (Exception e) when (e is JsonException or NotSupportedException or InvalidOperationException)
             { return JobOutcome.Fail("providers.json is not valid: " + e.Message); }
         }

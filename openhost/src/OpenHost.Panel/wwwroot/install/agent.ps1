@@ -10,6 +10,8 @@
 #                      db  = SQL Server (must already be installed, with sqlcmd); grants the agent (SYSTEM) sysadmin
 #                      dns = a PowerDNS server reached over its HTTP API (-PdnsUrl, -PdnsKey)
 #   -Email           Let's Encrypt account e-mail (web)
+#   -HostingRoot     folder for hosting accounts and website files (default C:\inetpub\openhost), e.g. D:\Hosting
+#   -FtpRoot         root of the IIS FTP site (default: <HostingRoot>-ftp, or C:\inetpub\openhost-ftp)
 #   -SqlServer       SQL Server instance (default: .\SQLEXPRESS if installed, else localhost)
 #   -PdnsUrl, -PdnsKey, -Ns   PowerDNS API and nameservers for new zones (dns)
 #   -ConfigureOnly   only set up the roles; do not download, enroll or start the agent
@@ -19,6 +21,8 @@ param(
     [switch]$Insecure,
     [string[]]$Role = @(),
     [string]$Email,
+    [string]$HostingRoot,
+    [string]$FtpRoot,
     [string]$SqlServer,
     [string]$PdnsUrl,
     [string]$PdnsKey,
@@ -58,6 +62,20 @@ function Install-Features([string[]]$serverNames, [string[]]$clientNames) {
 
 $providers = [ordered]@{}
 
+foreach ($p in @(@('HostingRoot', $HostingRoot), @('FtpRoot', $FtpRoot))) {
+    if (-not $p[1]) { continue }
+    if ($roles.Count -eq 0) { throw "-$($p[0]) needs -Role (or set it in providers.json yourself)." }
+    if ($p[1] -notmatch '^[A-Za-z]:\\[^<>:"/|?*]+$' -or $p[1] -match '\.\.') { throw "-$($p[0]) must be a full folder path such as D:\Hosting." }
+    if ($p[1].TrimEnd('\') -match '^[A-Za-z]:\\(Windows|Program Files( \(x86\))?|ProgramData|Users)(\\|$)') { throw "-$($p[0]) $($p[1]) is a system folder; pick another." }
+}
+if ($HostingRoot) {
+    $HostingRoot = $HostingRoot.TrimEnd('\')
+    New-Item -ItemType Directory -Force -Path $HostingRoot | Out-Null
+    $providers['os'] = [ordered]@{ hostingRoot = $HostingRoot }
+    if (-not $FtpRoot) { $FtpRoot = "$HostingRoot-ftp" }
+}
+if ($FtpRoot) { $FtpRoot = $FtpRoot.TrimEnd('\') }
+
 if ($roles -contains 'web') {
     Write-Host 'Installing IIS, CGI (PHP) and FTP...'
     Install-Features @('Web-Server', 'Web-CGI', 'Web-Ftp-Server', 'Web-Ftp-Service', 'Web-Mgmt-Console') `
@@ -75,6 +93,7 @@ if ($roles -contains 'web') {
 
     $providers['iis'] = [ordered]@{ enabled = $true; phpVersions = $php }
     $providers['iisFtp'] = [ordered]@{ enabled = $true }
+    if ($FtpRoot) { $providers['iisFtp']['root'] = $FtpRoot }
     if ($Email) { $providers['letsEncrypt'] = [ordered]@{ enabled = $true; email = $Email } }
 }
 

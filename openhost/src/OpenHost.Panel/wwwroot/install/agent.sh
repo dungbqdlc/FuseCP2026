@@ -14,10 +14,12 @@
 #   --ns LIST             nameservers for new DNS zones, e.g. ns1.example.vn,ns2.example.vn (dns role)
 #   --dns-listen LIST     addresses PowerDNS listens on (default: all, or the main IPv4 when
 #                         systemd-resolved holds port 53 on 127.0.0.53)
+#   --hosting-root DIR    with --role: folder for hosting accounts and website files
+#                         (default /var/www/openhost), e.g. /data/hosting
 #   --skip-packages       with --role: only write providers.json, install nothing
 set -euo pipefail
 
-PANEL="" TOKEN="" INSECURE="" ROLES="" PHP="" EMAIL="" WAF="" DB_REMOTE="" NS="" DNS_LISTEN="" SKIP_PKG=""
+PANEL="" TOKEN="" INSECURE="" ROLES="" PHP="" EMAIL="" WAF="" DB_REMOTE="" NS="" DNS_LISTEN="" SKIP_PKG="" HOSTING_ROOT=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --panel) PANEL="$2"; shift 2 ;;
@@ -31,10 +33,17 @@ while [ $# -gt 0 ]; do
     --ns) NS="$2"; shift 2 ;;
     --dns-listen) DNS_LISTEN="$2"; shift 2 ;;
     --skip-packages) SKIP_PKG=1; shift ;;
+    --hosting-root) HOSTING_ROOT="${2%/}"; shift 2 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
 done
 [ -n "$PANEL" ] && [ -n "$TOKEN" ] || { echo "--panel and --token are required" >&2; exit 2; }
+if [ -n "$HOSTING_ROOT" ]; then
+  [ -n "$ROLES" ] || { echo "--hosting-root needs --role (or set os.hostingRoot in providers.json yourself)" >&2; exit 2; }
+  [[ "$HOSTING_ROOT" =~ ^/[A-Za-z0-9._/-]+$ && "$HOSTING_ROOT" != *..* ]] || { echo "--hosting-root must be an absolute path of letters, digits, . _ - /" >&2; exit 2; }
+  case "$HOSTING_ROOT" in /|/etc|/etc/*|/usr|/usr/*|/bin|/bin/*|/sbin|/sbin/*|/boot|/boot/*|/proc|/proc/*|/sys|/sys/*|/dev|/dev/*|/root|/root/*|/var/lib/openhost-agent*)
+    echo "--hosting-root $HOSTING_ROOT is a system folder; pick another" >&2; exit 2 ;; esac
+fi
 [ "$(id -u)" -eq 0 ] || { echo "Run as root (sudo)." >&2; exit 1; }
 
 case "$(uname -m)" in
@@ -103,7 +112,7 @@ setup_web() {
   [ -f /etc/pure-ftpd/pureftpd.passwd ] || { touch /etc/pure-ftpd/pureftpd.passwd; chmod 600 /etc/pure-ftpd/pureftpd.passwd; }
   pure-pw mkdb /etc/pure-ftpd/pureftpd.pdb -f /etc/pure-ftpd/pureftpd.passwd
 
-  install -d -m 0755 /var/www/openhost
+  install -d -m 0755 "${HOSTING_ROOT:-/var/www/openhost}"
   systemctl enable --now nginx pure-ftpd >/dev/null 2>&1 || true
   systemctl restart pure-ftpd >/dev/null 2>&1 || true
   for v in ${PHP//,/ }; do systemctl enable --now "php$v-fpm" >/dev/null 2>&1 || true; done
@@ -173,6 +182,7 @@ CONF
 
 write_providers() {
   local f="$DATA/providers.json" parts=() web_extra=""
+  [ -n "$HOSTING_ROOT" ] && parts+=("  \"os\": { \"hostingRoot\": \"$HOSTING_ROOT\" }")
   if [ -n "$WEB" ]; then
     [ -n "$WAF" ] && web_extra=', "waf": { "enabled": true }'
     parts+=("  \"nginx\": { \"enabled\": true, \"phpVersions\": [$(json_list "$PHP")]$web_extra }")

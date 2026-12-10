@@ -1,4 +1,5 @@
 using System.Text.Json;
+using OpenHost.Agent;
 using OpenHost.Agent.Handlers;
 using OpenHost.Contracts;
 using OpenHost.Contracts.Payloads;
@@ -266,6 +267,26 @@ public class ServerConfigTests : IDisposable
         await c.ApplyAsync(new Dictionary<string, string> { ["maxAllowedContentLength"] = "256M", ["idleTimeout"] = "0" }, default);
         Assert.Contains(run.Calls, x => x.Args.Contains("/requestLimits.maxAllowedContentLength:268435456"));
         Assert.Contains(run.Calls, x => x.Args.Contains("/applicationPoolDefaults.processModel.idleTimeout:00:00:00"));
+    }
+
+    [Fact]
+    public void Hosting_root_must_be_a_plain_path_and_moves_only_when_the_old_root_is_empty()
+    {
+        ProviderRegistration.CheckHostingRoot("/data/hosting", null, windows: false);
+        ProviderRegistration.CheckHostingRoot(@"D:\Hosting\Web Sites", null, windows: true);
+        foreach (var bad in new[] { "data/x", "/data/my sites", "/data/../etc", "/a;b" })
+            Assert.Throws<InvalidOperationException>(() => ProviderRegistration.CheckHostingRoot(bad, null, windows: false));
+        foreach (var bad in new[] { @"Hosting", @"D:\a\..\b", @"\\server\share" })
+            Assert.Throws<InvalidOperationException>(() => ProviderRegistration.CheckHostingRoot(bad, null, windows: true));
+
+        var oldRoot = Path.Combine(_dir, "old");
+        Directory.CreateDirectory(oldRoot);
+        var newRoot = "/data/hosting";
+        ProviderRegistration.CheckHostingRoot(newRoot, oldRoot, windows: false); // empty: allowed
+        Directory.CreateDirectory(Path.Combine(oldRoot, "u_acme"));
+        ProviderRegistration.CheckHostingRoot(oldRoot + "/", oldRoot, windows: false); // unchanged
+        var e = Assert.Throws<InvalidOperationException>(() => ProviderRegistration.CheckHostingRoot(newRoot, oldRoot, windows: false));
+        Assert.Contains("Move its folders", e.Message);
     }
 
     [Fact]

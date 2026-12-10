@@ -68,12 +68,44 @@ public static class ProviderRegistration
     }
 
     /// <summary>Throws unless the text is a providers.json this OS can load.</summary>
-    public static void Validate(string json)
+    /// <param name="current">The providers.json in use now; when given, moving os.hostingRoot away from existing accounts is refused.</param>
+    public static void Validate(string json, string? current = null)
     {
         using (var doc = JsonDocument.Parse(json, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true }))
             if (doc.RootElement.ValueKind != JsonValueKind.Object) throw new InvalidOperationException("the root must be a JSON object.");
-        if (OperatingSystem.IsWindows()) _ = JsonSerializer.Deserialize<WindowsSettings>(json, Options);
-        else _ = JsonSerializer.Deserialize<LinuxSettings>(json, Options);
+        var windows = OperatingSystem.IsWindows();
+        string root, oldRoot;
+        if (windows)
+        {
+            root = (JsonSerializer.Deserialize<WindowsSettings>(json, Options) ?? new()).Os.HostingRoot;
+            oldRoot = (JsonSerializer.Deserialize<WindowsSettings>(current ?? "{}", Options) ?? new()).Os.HostingRoot;
+        }
+        else
+        {
+            root = (JsonSerializer.Deserialize<LinuxSettings>(json, Options) ?? new()).Os.HostingRoot;
+            oldRoot = (JsonSerializer.Deserialize<LinuxSettings>(current ?? "{}", Options) ?? new()).Os.HostingRoot;
+        }
+        CheckHostingRoot(root, current is null ? null : oldRoot, windows);
+    }
+
+    /// <summary>
+    /// Website folders are derived from os.hostingRoot every time a site is applied, so the root must be a
+    /// plain absolute path, and it may only change while the old root holds no hosting accounts.
+    /// </summary>
+    public static void CheckHostingRoot(string root, string? oldRoot, bool windows)
+    {
+        var ok = windows
+            ? System.Text.RegularExpressions.Regex.IsMatch(root, @"^[A-Za-z]:\\[^<>:""/|?*]+$")
+            : System.Text.RegularExpressions.Regex.IsMatch(root, @"^/[A-Za-z0-9._/-]+$");
+        if (!ok || root.Contains("..")) throw new InvalidOperationException(windows
+            ? $"os.hostingRoot '{root}' must be a full folder path such as D:\\Hosting."
+            : $"os.hostingRoot '{root}' must be an absolute path of letters, digits, . _ - / (no spaces).");
+        if (oldRoot is null) return;
+        var cmp = windows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (string.Equals(root.TrimEnd('/', '\\'), oldRoot.TrimEnd('/', '\\'), cmp)) return;
+        if (Directory.Exists(oldRoot) && Directory.EnumerateDirectories(oldRoot).Any())
+            throw new InvalidOperationException(
+                $"{oldRoot} still holds hosting accounts. Move its folders to {root} first (and on Linux run usermod -d for each account), then save again.");
     }
 
     public static void AddProviders(IServiceCollection services, string dataDir)

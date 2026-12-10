@@ -63,10 +63,13 @@ jobs:
         run: |
           $sql = if ($env:OPENHOST_MSSQL_SERVER) { $env:OPENHOST_MSSQL_SERVER } else { 'localhost' }
           # The comma-joined form is what users paste after scriptblock::Create.
-          & ./src/OpenHost.Panel/wwwroot/install/agent.ps1 -Role 'web,db' -ConfigureOnly -SqlServer $sql -Email 'ci@example.com'
+          & ./src/OpenHost.Panel/wwwroot/install/agent.ps1 -Role 'web,db' -ConfigureOnly -SqlServer $sql -Email 'ci@example.com' -HostingRoot 'D:\OH Hosting\'
           $p = Get-Content "$env:ProgramData\OpenHost\Agent\providers.json" -Raw | ConvertFrom-Json
           $p | ConvertTo-Json -Depth 5
           if (-not $p.iis.enabled -or -not $p.iisFtp.enabled -or -not $p.msSql.enabled -or $p.letsEncrypt.email -ne 'ci@example.com') { throw 'providers.json is missing a role' }
+          if ($p.os.hostingRoot -ne 'D:\OH Hosting' -or $p.iisFtp.root -ne 'D:\OH Hosting-ftp' -or -not (Test-Path 'D:\OH Hosting')) { throw 'hosting root was not applied' }
+          $bad = $false; try { & ./src/OpenHost.Panel/wwwroot/install/agent.ps1 -Role web -ConfigureOnly -HostingRoot 'C:\Windows\web' } catch { $bad = $true }
+          if (-not $bad) { throw 'a system folder was accepted as hosting root' }
           if ((Get-WindowsFeature Web-CGI).InstallState -ne 'Installed') { throw 'Web-CGI was not installed' }
       - name: Install IIS URL Rewrite (for "force HTTPS")
         shell: pwsh

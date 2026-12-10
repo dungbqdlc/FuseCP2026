@@ -22,6 +22,8 @@ export function ServersPage() {
   const [form] = Form.useForm()
   const [roles, setRoles] = useState<string[]>([])
   const [email, setEmail] = useState('')
+  const [linuxRoot, setLinuxRoot] = useState('')
+  const [winRoot, setWinRoot] = useState('')
 
   const load = () => api<Server[]>('/api/servers').then(setServers).finally(() => setLoading(false))
   useEffect(() => { load(); const t = setInterval(load, 10000); return () => clearInterval(t) }, [])
@@ -112,8 +114,24 @@ export function ServersPage() {
               </Typography.Text>
             </Space>
             <Tabs items={[
-              { key: 'linux', label: 'Linux', children: <InstallCmd cmd={install.token.linuxInstallCommand + linuxRoleArgs(roles, email)} note="Chạy bằng quyền root. Cài dịch vụ theo vai trò: Ubuntu, Debian" /> },
-              { key: 'windows', label: 'Windows', children: <InstallCmd cmd={install.token.windowsInstallCommand + windowsRoleArgs(roles, email)} note="Chạy trong PowerShell với quyền Administrator. Vai trò CSDL cần SQL Server cài sẵn; DNS cần thêm -PdnsUrl và -PdnsKey" /> },
+              { key: 'linux', label: 'Linux', children: (
+                <>
+                  {roles.includes('web') && (
+                    <RootInput value={linuxRoot} onChange={setLinuxRoot} placeholder="/var/www/openhost" valid={safeLinuxRoot(linuxRoot) !== ''}
+                      hint="Đường dẫn tuyệt đối, chỉ chữ, số và . _ - / (không dấu cách), ví dụ /data/hosting" />
+                  )}
+                  <InstallCmd cmd={install.token.linuxInstallCommand + linuxRoleArgs(roles, email, linuxRoot)} note="Chạy bằng quyền root. Cài dịch vụ theo vai trò: Ubuntu, Debian" />
+                </>
+              ) },
+              { key: 'windows', label: 'Windows', children: (
+                <>
+                  {roles.includes('web') && (
+                    <RootInput value={winRoot} onChange={setWinRoot} placeholder="C:\inetpub\openhost" valid={safeWinRoot(winRoot) !== ''}
+                      hint="Đường dẫn đầy đủ, ví dụ D:\Hosting. Thư mục FTP sẽ là D:\Hosting-ftp" />
+                  )}
+                  <InstallCmd cmd={install.token.windowsInstallCommand + windowsRoleArgs(roles, email, winRoot)} note="Chạy trong PowerShell với quyền Administrator. Vai trò CSDL cần SQL Server cài sẵn; DNS cần thêm -PdnsUrl và -PdnsKey" />
+                </>
+              ) },
             ]} />
           </>
         )}
@@ -132,16 +150,33 @@ const INFO_LABEL: Record<string, string> = {
 // An e-mail is passed to a shell: keep only characters an address needs.
 const safeEmail = (e: string) => /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$/.test(e) ? e : ''
 
-function linuxRoleArgs(roles: string[], email: string) {
+// Folder paths are pasted into a shell command: only accept plain paths, the scripts check them again.
+const safeLinuxRoot = (p: string) => /^\/[A-Za-z0-9._/-]+$/.test(p) && !p.includes('..') ? p.replace(/\/+$/, '') : ''
+const safeWinRoot = (p: string) => /^[A-Za-z]:\\[^<>:"/|?*'`$]+$/.test(p) && !p.includes('..') ? p.replace(/\\+$/, '') : ''
+
+function linuxRoleArgs(roles: string[], email: string, root: string) {
   if (!roles.length) return ''
   const e = roles.includes('web') ? safeEmail(email) : ''
-  return ` --role ${roles.join(',')}` + (e ? ` --email ${e}` : '')
+  const r = roles.includes('web') ? safeLinuxRoot(root) : ''
+  return ` --role ${roles.join(',')}` + (e ? ` --email ${e}` : '') + (r ? ` --hosting-root ${r}` : '')
 }
 
-function windowsRoleArgs(roles: string[], email: string) {
+function windowsRoleArgs(roles: string[], email: string, root: string) {
   if (!roles.length) return ''
   const e = roles.includes('web') ? safeEmail(email) : ''
-  return ` -Role ${roles.join(',')}` + (e ? ` -Email ${e}` : '')
+  const r = roles.includes('web') ? safeWinRoot(root) : ''
+  return ` -Role ${roles.join(',')}` + (e ? ` -Email ${e}` : '') + (r ? ` -HostingRoot '${r}'` : '')
+}
+
+function RootInput({ value, onChange, placeholder, valid, hint }: { value: string; onChange: (v: string) => void; placeholder: string; valid: boolean; hint: string }) {
+  return (
+    <Space direction="vertical" size={2} style={{ width: '100%', marginBottom: 12 }}>
+      <Typography.Text strong>Thư mục chứa website (bỏ trống: {placeholder})</Typography.Text>
+      <Input style={{ maxWidth: 420 }} placeholder={placeholder} value={value} status={value && !valid ? 'error' : undefined}
+        onChange={e => onChange(e.target.value.trim())} />
+      <Typography.Text type={value && !valid ? 'danger' : 'secondary'} style={{ fontSize: 12 }}>{hint}</Typography.Text>
+    </Space>
+  )
 }
 
 function InstallCmd({ cmd, note }: { cmd: string; note: string }) {
