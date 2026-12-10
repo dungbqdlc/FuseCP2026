@@ -50,7 +50,11 @@ public interface IDatabaseServer
     string Engine { get; }
     Task CreateDatabaseAsync(string name, CancellationToken ct);
     Task DeleteDatabaseAsync(string name, CancellationToken ct);
-    Task CreateOrUpdateUserAsync(string user, string password, IReadOnlyList<string> databases, CancellationToken ct);
+    /// <summary>Creates or updates the login and grants it the databases.</summary>
+    /// <param name="hosts">Hosts the login may connect from (MySQL); empty means the engine default. Accounts
+    /// for other hosts are removed, so moving a website to another server moves its database access too.</param>
+    Task CreateOrUpdateUserAsync(string user, string password, IReadOnlyList<string> databases, IReadOnlyList<string> hosts, CancellationToken ct);
+    /// <summary>Removes the login everywhere it exists.</summary>
     Task DeleteUserAsync(string user, CancellationToken ct);
     Task<long> GetDatabaseSizeBytesAsync(string name, CancellationToken ct);
 }

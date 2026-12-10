@@ -8,6 +8,8 @@ public class PanelDbContext(DbContextOptions<PanelDbContext> options) : DbContex
     public DbSet<Server> Servers => Set<Server>();
     public DbSet<HostingPlan> Plans => Set<HostingPlan>();
     public DbSet<PlanQuota> PlanQuotas => Set<PlanQuota>();
+    public DbSet<PlanService> PlanServices => Set<PlanService>();
+    public DbSet<PackageService> PackageServices => Set<PackageService>();
     public DbSet<Package> Packages => Set<Package>();
     public DbSet<ServiceItem> ServiceItems => Set<ServiceItem>();
     public DbSet<Job> Jobs => Set<Job>();
@@ -34,6 +36,22 @@ public class PanelDbContext(DbContextOptions<PanelDbContext> options) : DbContex
             e.Property(x => x.Name).HasMaxLength(128);
             e.HasOne(x => x.Owner).WithMany().HasForeignKey(x => x.OwnerId).OnDelete(DeleteBehavior.Restrict);
             e.HasMany(x => x.Quotas).WithOne().HasForeignKey(x => x.PlanId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        b.Entity<PlanService>(e =>
+        {
+            e.HasKey(x => new { x.PlanId, x.Kind });
+            e.Property(x => x.Kind).HasMaxLength(32);
+            e.HasOne<HostingPlan>().WithMany(p => p.Services).HasForeignKey(x => x.PlanId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.Server).WithMany().HasForeignKey(x => x.ServerId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        b.Entity<PackageService>(e =>
+        {
+            e.HasKey(x => new { x.PackageId, x.Kind });
+            e.Property(x => x.Kind).HasMaxLength(32);
+            e.HasOne<Package>().WithMany(p => p.Services).HasForeignKey(x => x.PackageId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.Server).WithMany().HasForeignKey(x => x.ServerId).OnDelete(DeleteBehavior.Restrict);
         });
 
         b.Entity<PlanQuota>(e =>

@@ -14,6 +14,10 @@ public static class JobTypes
     public const string DbMySqlDelete = "db.mysql.delete";
     public const string DbMySqlPassword = "db.mysql.password";
 
+    public const string DbMsSqlCreate = "db.mssql.create";
+    public const string DbMsSqlDelete = "db.mssql.delete";
+    public const string DbMsSqlPassword = "db.mssql.password";
+
     public const string DnsZoneApply = "dns.zone.apply";
     public const string DnsZoneDelete = "dns.zone.delete";
 

@@ -5,14 +5,14 @@ using OpenHost.Providers.Linux;
 namespace OpenHost.Tests;
 
 /// <summary>Fake command runner: records calls, fails the ones a predicate selects.</summary>
-public sealed class FakeRunner(Func<string, IReadOnlyList<string>, bool>? fail = null) : ICommandRunner
+public sealed class FakeRunner(Func<string, IReadOnlyList<string>, bool>? fail = null, Func<string, IReadOnlyList<string>, string?, string>? output = null) : ICommandRunner
 {
     public List<(string File, string[] Args, string? Stdin)> Calls { get; } = new();
     public Task<CommandResult> RunAsync(string file, IReadOnlyList<string> args, string? stdin = null, CancellationToken ct = default)
     {
         Calls.Add((file, args.ToArray(), stdin));
         var failed = fail?.Invoke(file, args) ?? false;
-        return Task.FromResult(new CommandResult(failed ? 1 : 0, "", failed ? "simulated failure" : ""));
+        return Task.FromResult(new CommandResult(failed ? 1 : 0, output?.Invoke(file, args, stdin) ?? "", failed ? "simulated failure" : ""));
     }
 }
 
@@ -113,12 +113,30 @@ public class LinuxProviderTests : IDisposable
         var run = new FakeRunner();
         var db = new MariaDbServer(new MariaDbSettings { Enabled = true }, run);
         await db.CreateDatabaseAsync("oh01_wp", CancellationToken.None);
-        await db.CreateOrUpdateUserAsync("oh01_wp", "S3cure-pass-123", ["oh01_wp"], CancellationToken.None);
+        await db.CreateOrUpdateUserAsync("oh01_wp", "S3cure-pass-123", ["oh01_wp"], [], CancellationToken.None);
         Assert.All(run.Calls, c => Assert.DoesNotContain(c.Args, a => a.Contains("S3cure")));
         Assert.Contains("CREATE DATABASE IF NOT EXISTS `oh01_wp`", run.Calls[0].Stdin);
-        Assert.Contains("IDENTIFIED BY 'S3cure-pass-123'", run.Calls[1].Stdin);
+        Assert.Contains("'oh01_wp'@'localhost' IDENTIFIED BY 'S3cure-pass-123'", run.Calls[2].Stdin);
         await Assert.ThrowsAsync<ArgumentException>(() => db.CreateDatabaseAsync("x`; DROP DATABASE mysql; --", CancellationToken.None));
-        await Assert.ThrowsAsync<ArgumentException>(() => db.CreateOrUpdateUserAsync("oh01_wp", "pa'ss-word-123", [], CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(() => db.CreateOrUpdateUserAsync("oh01_wp", "pa'ss-word-123", [], [], CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(() => db.CreateOrUpdateUserAsync("oh01_wp", "S3cure-pass-123", ["oh01_wp"], ["%"], CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(() => db.CreateOrUpdateUserAsync("oh01_wp", "S3cure-pass-123", ["oh01_wp"], ["1.2.3.4' OR '1"], CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task MariaDb_moves_access_to_the_web_servers_hosts()
+    {
+        // The user exists for localhost (site used to be on this server); now the site lives on 10.0.0.5.
+        var run = new FakeRunner(output: (_, _, sql) => sql?.StartsWith("SELECT Host") == true ? "localhost\n" : "");
+        var db = new MariaDbServer(new MariaDbSettings { Enabled = true }, run);
+        await db.CreateOrUpdateUserAsync("oh01_wp", "S3cure-pass-123", ["oh01_wp"], ["10.0.0.5", "2001:db8::5"], CancellationToken.None);
+        var sql = run.Calls.Last().Stdin!;
+        Assert.Contains("DROP USER IF EXISTS 'oh01_wp'@'localhost'", sql);
+        Assert.Contains("GRANT ALL PRIVILEGES ON `oh01_wp`.* TO 'oh01_wp'@'10.0.0.5'", sql);
+        Assert.Contains("'oh01_wp'@'2001:db8::5'", sql);
+
+        await db.DeleteUserAsync("oh01_wp", CancellationToken.None);
+        Assert.Contains("DROP USER IF EXISTS 'oh01_wp'@'localhost'", run.Calls.Last().Stdin);
     }
 
     [Fact]

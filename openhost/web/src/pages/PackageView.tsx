@@ -8,11 +8,11 @@ import {
   KeyOutlined, LockOutlined, PlusOutlined, ReloadOutlined, SafetyCertificateOutlined, ThunderboltOutlined,
 } from '@ant-design/icons'
 import { api, del, genPassword, post, put, type DnsRecord, type PackageDetail, type ServiceItem } from '../api'
-import { QUOTAS, limitText, quotaLabel } from '../quotas'
+import { QUOTAS, SERVICE_KINDS, limitText, quotaLabel } from '../quotas'
 import { OsIcon } from './common'
 
 type SiteProps = { siteId: string; domains: string[]; phpVersion: string; enabled: boolean; tls: boolean; forceHttps: boolean }
-type DbProps = { user: string }
+type DbProps = { user: string; host?: string }
 type ZoneProps = { records: DnsRecord[] }
 type FtpProps = { folder?: string }
 
@@ -63,8 +63,9 @@ export function PackageView({ packageId, onBack }: { packageId: string; onBack: 
   const tabs = [
     { key: 'web', icon: <GlobalOutlined />, label: 'Website', count: of('web.sites').length, feature: 'web.site.apply',
       children: <WebsitesTab {...ctx} items={of<SiteProps>('web.sites')} /> },
-    { key: 'db', icon: <DatabaseOutlined />, label: 'Database', count: of('db.mysql.databases').length, feature: 'db.mysql.create',
-      children: <DatabasesTab {...ctx} items={of<DbProps>('db.mysql.databases')} /> },
+    { key: 'db', icon: <DatabaseOutlined />, label: 'Database', count: of('db.mysql.databases').length + of('db.mssql.databases').length,
+      feature: has('db.mysql.create') ? 'db.mysql.create' : 'db.mssql.create',
+      children: <DatabasesTab {...ctx} items={[...of<DbProps>('db.mysql.databases'), ...of<DbProps>('db.mssql.databases')]} /> },
     { key: 'dns', icon: <CloudOutlined />, label: 'DNS', count: of('dns.zones').length, feature: 'dns.zone.apply',
       children: <DnsTab {...ctx} items={of<ZoneProps>('dns.zones')} /> },
     { key: 'ftp', icon: <FolderOpenOutlined />, label: 'FTP', count: of('ftp.accounts').length, feature: 'ftp.account.apply',
@@ -89,9 +90,7 @@ export function PackageView({ packageId, onBack }: { packageId: string; onBack: 
         <Col xs={24} lg={9}>
           <Card title="Thông tin máy chủ" size="small" style={{ height: '100%' }}>
             <Descriptions column={1} size="small" items={[
-              { label: 'Máy chủ', children: <Space><OsIcon os={detail.serverOs} />{detail.serverName ?? '–'}
-                <Badge status={detail.serverOnline ? 'success' : 'error'} text={detail.serverOnline ? 'Trực tuyến' : 'Mất kết nối'} /></Space> },
-              { label: 'Địa chỉ IP', children: <Typography.Text copyable={!!detail.serverIp}>{detail.serverIp ?? '–'}</Typography.Text> },
+              ...ServerRows(detail),
               { label: 'Tài khoản hệ thống', children: <Typography.Text code copyable>{detail.systemUser}</Typography.Text> },
               { label: 'PHP', children: detail.phpVersions.length ? detail.phpVersions.map(v => <Tag key={v}>{v}</Tag>) : '–' },
             ]} />
@@ -119,8 +118,8 @@ export function PackageView({ packageId, onBack }: { packageId: string; onBack: 
         </Col>
       </Row>
 
-      {!detail.serverOnline && <Alert style={{ marginTop: 16 }} type="warning" showIcon
-        message="Máy chủ đang mất kết nối. Các thay đổi sẽ được thực hiện khi agent kết nối lại." />}
+      {detail.servers.some(s => !s.online) && <Alert style={{ marginTop: 16 }} type="warning" showIcon
+        message={`Máy chủ ${[...new Set(detail.servers.filter(s => !s.online).map(s => s.serverName))].join(', ')} đang mất kết nối. Các thay đổi sẽ được thực hiện khi agent kết nối lại.`} />}
 
       <Card style={{ marginTop: 16 }}>
         <Tabs activeKey={tab} onChange={setTab} items={tabs.map(t => ({
@@ -129,7 +128,7 @@ export function PackageView({ packageId, onBack }: { packageId: string; onBack: 
           disabled: !has(t.feature) && t.count === 0,
           children: !has(t.feature)
             ? <Empty description="Máy chủ của gói chưa bật dịch vụ này" />
-            : (quota(QUOTA_OF[t.key])?.limit ?? 0) === 0 && t.count === 0
+            : QUOTA_OF[t.key].every(k => (quota(k)?.limit ?? 0) === 0) && t.count === 0
               ? <Empty description="Gói của bạn không bao gồm dịch vụ này" />
               : t.children,
         }))} />
@@ -138,7 +137,27 @@ export function PackageView({ packageId, onBack }: { packageId: string; onBack: 
   )
 }
 
-const QUOTA_OF: Record<string, string> = { web: 'web.sites', db: 'db.mysql.databases', dns: 'dns.zones', ftp: 'ftp.accounts' }
+const QUOTA_OF: Record<string, string[]> = { web: ['web.sites'], db: ['db.mysql.databases', 'db.mssql.databases'], dns: ['dns.zones'], ftp: ['ftp.accounts'] }
+
+/** One row per distinct server: services sharing a server are listed together. */
+function ServerRows(detail: PackageDetail) {
+  const byServer = new Map<string, PackageDetail['servers']>()
+  for (const s of detail.servers) byServer.set(s.serverId, [...(byServer.get(s.serverId) ?? []), s])
+  if (byServer.size === 0) return [{ label: 'Máy chủ', children: '–' }]
+  return [...byServer.values()].map(group => {
+    const s = group[0]
+    return {
+      label: byServer.size === 1 ? 'Máy chủ' : group.map(g => SERVICE_KINDS.find(k => k.kind === g.kind)?.label ?? g.kind).join(', '),
+      children: (
+        <Space wrap size={6}>
+          <OsIcon os={s.os} />{s.serverName}
+          {s.ip && <Typography.Text type="secondary" copyable={{ text: s.ip }}>{s.ip}</Typography.Text>}
+          <Badge status={s.online ? 'success' : 'error'} text={s.online ? 'Trực tuyến' : 'Mất kết nối'} />
+        </Space>
+      ),
+    }
+  })
+}
 
 interface TabProps<P> { base: string; detail: PackageDetail; reload: () => Promise<void>; items: ServiceItem<P>[] }
 
@@ -244,6 +263,11 @@ function WebsitesTab({ base, detail, reload, items }: TabProps<SiteProps>) {
 
 /* ---------------- Databases ---------------- */
 
+const ENGINES = [
+  { key: 'mysql', label: 'MySQL / MariaDB', feature: 'db.mysql.create', quota: 'db.mysql.databases', type: 'db.mysql.databases', color: 'orange' },
+  { key: 'mssql', label: 'SQL Server', feature: 'db.mssql.create', quota: 'db.mssql.databases', type: 'db.mssql.databases', color: 'red' },
+] as const
+
 function DatabasesTab({ base, detail, reload, items }: TabProps<DbProps>) {
   const { message, modal } = App.useApp()
   const [creating, setCreating] = useState(false)
@@ -251,26 +275,34 @@ function DatabasesTab({ base, detail, reload, items }: TabProps<DbProps>) {
   const [form] = Form.useForm()
   const [pwForm] = Form.useForm()
   const prefix = `${detail.systemUser}_`
+  const engines = ENGINES.filter(e => detail.features.includes(e.feature) && (detail.quotas.find(q => q.key === e.quota)?.limit ?? 0) !== 0)
+  const addable = engines.filter(e => canAdd(detail, e.quota))
+  const engineOf = (d: ServiceItem) => ENGINES.find(e => e.type === d.itemType)!
 
-  const showCreds = (name: string, user: string, password: string) => modal.success({
+  const showCreds = (d: { name: string; user: string; host?: string; engine: string }, password: string) => modal.success({
     title: 'Thông tin kết nối',
+    width: 480,
     content: <Descriptions column={1} size="small" items={[
-      { label: 'Máy chủ', children: <Typography.Text code copyable>localhost</Typography.Text> },
-      { label: 'Database', children: <Typography.Text code copyable>{name}</Typography.Text> },
-      { label: 'Người dùng', children: <Typography.Text code copyable>{user}</Typography.Text> },
+      { label: 'Loại', children: ENGINES.find(e => e.key === d.engine)?.label },
+      { label: 'Máy chủ', children: <Typography.Text code copyable>{d.host ?? 'localhost'}</Typography.Text> },
+      { label: 'Database', children: <Typography.Text code copyable>{d.name}</Typography.Text> },
+      { label: 'Người dùng', children: <Typography.Text code copyable>{d.user}</Typography.Text> },
       { label: 'Mật khẩu', children: <Typography.Text code copyable>{password}</Typography.Text> },
     ]} />,
   })
 
   return (
     <>
-      <Toolbar hint={<>Database MariaDB/MySQL. Tên đầy đủ có tiền tố <Typography.Text code>{prefix}</Typography.Text>, người dùng trùng tên database.</>}
-        action={<Button type="primary" icon={<PlusOutlined />} disabled={!canAdd(detail, 'db.mysql.databases')} onClick={() => { form.setFieldsValue({ password: genPassword() }); setCreating(true) }}>Thêm database</Button>} />
+      <Toolbar hint={<>Tên database và người dùng có tiền tố <Typography.Text code>{prefix}</Typography.Text>. Chỉ website của gói kết nối được.</>}
+        action={<Button type="primary" icon={<PlusOutlined />} disabled={addable.length === 0}
+          onClick={() => { form.setFieldsValue({ password: genPassword(), engine: addable[0]?.key }); setCreating(true) }}>Thêm database</Button>} />
       <Table rowKey="id" dataSource={items} pagination={false} locale={{ emptyText: <Empty description="Chưa có database" /> }}
         columns={[
           { title: 'Database', render: (_, d) => <Space><DatabaseOutlined style={{ color: '#2563eb' }} /><Typography.Text strong copyable>{d.name}</Typography.Text></Space> },
+          ...(engines.length > 1 || items.some(d => d.itemType === 'db.mssql.databases')
+            ? [{ title: 'Loại', width: 140, render: (_: unknown, d: ServiceItem<DbProps>) => <Tag color={engineOf(d).color} bordered={false}>{engineOf(d).label}</Tag> }] : []),
           { title: 'Người dùng', render: (_, d) => <Typography.Text code>{d.properties.user}</Typography.Text> },
-          { title: 'Máy chủ', render: () => <Typography.Text type="secondary">localhost</Typography.Text>, width: 110 },
+          { title: 'Máy chủ kết nối', render: (_, d) => <Typography.Text copyable={{ text: d.properties.host ?? 'localhost' }} type="secondary">{d.properties.host ?? 'localhost'}</Typography.Text>, width: 170 },
           { title: 'Trạng thái', render: (_, d) => <ItemState item={d} />, width: 130 },
           { title: '', width: 120, align: 'right', render: (_, d) => (
             <Space>
@@ -288,9 +320,15 @@ function DatabasesTab({ base, detail, reload, items }: TabProps<DbProps>) {
           try {
             const item = await post<ServiceItem<DbProps>>(`${base}/databases`, v)
             setCreating(false); form.resetFields(); reload()
-            showCreds(item.name, item.properties.user, v.password)
+            showCreds({ name: item.name, user: item.properties.user, host: item.properties.host, engine: v.engine }, v.password)
           } catch (e) { message.error(errText(e)) }
         }}>
+          {addable.length > 1 && (
+            <Form.Item name="engine" label="Loại database">
+              <Select options={addable.map(e => ({ value: e.key, label: e.label }))} />
+            </Form.Item>
+          )}
+          {addable.length <= 1 && <Form.Item name="engine" hidden><Input /></Form.Item>}
           <Form.Item name="name" label="Tên database" rules={[{ required: true, message: 'Nhập tên' }, { pattern: /^[a-z][a-z0-9_]*$/, message: 'Chỉ chữ thường, số và _' }]}>
             <Input addonBefore={prefix} placeholder="wordpress" maxLength={32 - prefix.length} />
           </Form.Item>
@@ -301,9 +339,9 @@ function DatabasesTab({ base, detail, reload, items }: TabProps<DbProps>) {
       <Modal title={`Đổi mật khẩu ${pwFor?.properties.user ?? ''}`} open={!!pwFor} onCancel={() => setPwFor(undefined)} onOk={() => pwForm.submit()} okText="Đổi mật khẩu">
         <Form form={pwForm} layout="vertical" onFinish={async v => {
           try {
-            await post(`${base}/databases/${pwFor!.id}/password`, v)
-            const d = pwFor!; setPwFor(undefined); reload()
-            showCreds(d.name, d.properties.user, v.password)
+            const updated = await post<ServiceItem<DbProps>>(`${base}/databases/${pwFor!.id}/password`, v)
+            setPwFor(undefined); reload()
+            showCreds({ name: updated.name, user: updated.properties.user, host: updated.properties.host, engine: engineOf(updated).key }, v.password)
           } catch (e) { message.error(errText(e)) }
         }}><PasswordField /></Form>
       </Modal>

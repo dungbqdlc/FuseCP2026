@@ -59,9 +59,11 @@ public class HostingPlan
     public required string Name { get; set; }
     public Guid OwnerId { get; set; }
     public User? Owner { get; set; }
-    /// <summary>Server new packages on this plan are placed on.</summary>
+    /// <summary>Main server for new packages: hosts every service kind not listed in <see cref="Services"/>.</summary>
     public Guid? ServerId { get; set; }
     public Server? Server { get; set; }
+    /// <summary>Per-service placement, e.g. MySQL on a dedicated database server.</summary>
+    public List<PlanService> Services { get; set; } = new();
     public List<PlanQuota> Quotas { get; set; } = new();
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
@@ -72,6 +74,24 @@ public class PlanQuota
     public required string QuotaKey { get; set; }
     /// <summary>-1 = unlimited, 0 = disabled.</summary>
     public long Limit { get; set; }
+}
+
+/// <summary>Server that hosts one service kind (see ServiceKinds) for packages on a plan.</summary>
+public class PlanService
+{
+    public Guid PlanId { get; set; }
+    public required string Kind { get; set; }
+    public Guid ServerId { get; set; }
+    public Server? Server { get; set; }
+}
+
+/// <summary>Copied from the plan when the package is created, so later plan edits do not move live services.</summary>
+public class PackageService
+{
+    public Guid PackageId { get; set; }
+    public required string Kind { get; set; }
+    public Guid ServerId { get; set; }
+    public Server? Server { get; set; }
 }
 
 public enum PackageStatus { Active = 0, Suspended = 1, Cancelled = 2 }
@@ -85,8 +105,10 @@ public class Package
     public User? Customer { get; set; }
     public Guid PlanId { get; set; }
     public HostingPlan? Plan { get; set; }
+    /// <summary>Main server; see <see cref="HostingPlan.ServerId"/>.</summary>
     public Guid? ServerId { get; set; }
     public Server? Server { get; set; }
+    public List<PackageService> Services { get; set; } = new();
     public PackageStatus Status { get; set; } = PackageStatus.Active;
     public List<ServiceItem> Items { get; set; } = new();
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;

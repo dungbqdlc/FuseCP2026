@@ -179,6 +179,25 @@ namespace OpenHost.Panel.Data.Migrations
                     b.ToTable("Packages");
                 });
 
+            modelBuilder.Entity("OpenHost.Panel.Data.PackageService", b =>
+                {
+                    b.Property<Guid>("PackageId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Kind")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<Guid>("ServerId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("PackageId", "Kind");
+
+                    b.HasIndex("ServerId");
+
+                    b.ToTable("PackageServices");
+                });
+
             modelBuilder.Entity("OpenHost.Panel.Data.PlanQuota", b =>
                 {
                     b.Property<Guid>("PlanId")
@@ -194,6 +213,25 @@ namespace OpenHost.Panel.Data.Migrations
                     b.HasKey("PlanId", "QuotaKey");
 
                     b.ToTable("PlanQuotas");
+                });
+
+            modelBuilder.Entity("OpenHost.Panel.Data.PlanService", b =>
+                {
+                    b.Property<Guid>("PlanId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Kind")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<Guid>("ServerId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("PlanId", "Kind");
+
+                    b.HasIndex("ServerId");
+
+                    b.ToTable("PlanServices");
                 });
 
             modelBuilder.Entity("OpenHost.Panel.Data.Server", b =>
@@ -410,6 +448,23 @@ namespace OpenHost.Panel.Data.Migrations
                     b.Navigation("Server");
                 });
 
+            modelBuilder.Entity("OpenHost.Panel.Data.PackageService", b =>
+                {
+                    b.HasOne("OpenHost.Panel.Data.Package", null)
+                        .WithMany("Services")
+                        .HasForeignKey("PackageId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("OpenHost.Panel.Data.Server", "Server")
+                        .WithMany()
+                        .HasForeignKey("ServerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Server");
+                });
+
             modelBuilder.Entity("OpenHost.Panel.Data.PlanQuota", b =>
                 {
                     b.HasOne("OpenHost.Panel.Data.HostingPlan", null)
@@ -417,6 +472,23 @@ namespace OpenHost.Panel.Data.Migrations
                         .HasForeignKey("PlanId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("OpenHost.Panel.Data.PlanService", b =>
+                {
+                    b.HasOne("OpenHost.Panel.Data.HostingPlan", null)
+                        .WithMany("Services")
+                        .HasForeignKey("PlanId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("OpenHost.Panel.Data.Server", "Server")
+                        .WithMany()
+                        .HasForeignKey("ServerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Server");
                 });
 
             modelBuilder.Entity("OpenHost.Panel.Data.ServiceItem", b =>
@@ -443,11 +515,15 @@ namespace OpenHost.Panel.Data.Migrations
             modelBuilder.Entity("OpenHost.Panel.Data.HostingPlan", b =>
                 {
                     b.Navigation("Quotas");
+
+                    b.Navigation("Services");
                 });
 
             modelBuilder.Entity("OpenHost.Panel.Data.Package", b =>
                 {
                     b.Navigation("Items");
+
+                    b.Navigation("Services");
                 });
 #pragma warning restore 612, 618
         }

@@ -15,9 +15,12 @@ public sealed record WebSiteDelete(string SiteId, string SystemUser, string Prim
 
 public sealed record WebSslIssue(string SiteId, string SystemUser, string[] Domains, string? PhpVersion, bool ForceHttps);
 
-public sealed record DbMySqlCreate(string Database, string User, string Password);
-public sealed record DbMySqlDelete(string Database, string User);
-public sealed record DbMySqlPassword(string User, string Password, string Database);
+// Database payloads, shared by db.mysql.* and db.mssql.* jobs.
+/// <param name="Hosts">Hosts the user may connect from (MySQL account host part): "localhost" when the
+/// website runs on the database server, the web server's IPs when it does not. Ignored by SQL Server.</param>
+public sealed record DbCreate(string Database, string User, string Password, string[]? Hosts = null);
+public sealed record DbDelete(string Database, string User);
+public sealed record DbPassword(string User, string Password, string Database, string[]? Hosts = null);
 
 public sealed record DnsRecord(string Name, string Type, string Content, int Ttl = 3600, int? Priority = null);
 /// <summary>Replaces all records of the zone except SOA/NS, which the DNS provider manages.</summary>

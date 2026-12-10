@@ -5,6 +5,11 @@ import {
 import { CodeOutlined, PlusOutlined, ReloadOutlined, ThunderboltOutlined } from '@ant-design/icons'
 import { api, bytes, post, type EnrollmentToken, type Job, type Server } from '../api'
 import { JobStatus, OsIcon, ServerStatus, ago, pct } from './common'
+import { SERVICE_KINDS } from '../quotas'
+
+const Roles = ({ s }: { s: Server }) => s.roles.length
+  ? <Space size={4} wrap>{SERVICE_KINDS.filter(k => s.roles.includes(k.kind)).map(k => <Tag key={k.kind} color={k.color} bordered={false}>{k.label}</Tag>)}</Space>
+  : <Typography.Text type="secondary">–</Typography.Text>
 
 export function ServersPage() {
   const { message } = App.useApp()
@@ -54,6 +59,7 @@ export function ServersPage() {
             },
             { title: 'Trạng thái', dataIndex: 'status', render: s => <ServerStatus s={s} /> },
             { title: 'Hệ điều hành', dataIndex: 'osDescription', render: v => v ?? '–' },
+            { title: 'Vai trò', render: (_, s) => <Roles s={s} /> },
             { title: 'CPU', width: 120, render: (_, s) => s.status === 'Online' ? <Progress percent={Math.round(s.cpuPercent ?? 0)} size="small" /> : '–' },
             {
               title: 'RAM', width: 160, render: (_, s) => s.memoryTotalBytes
@@ -158,6 +164,8 @@ function ServerDrawer({ server, onClose }: { server?: Server; onClose: () => voi
             { label: 'Hostname', children: s.hostname ?? '–' },
             { label: 'Agent', children: s.agentVersion ? `v${s.agentVersion}` : '–' },
             { label: 'Hệ điều hành', span: 2, children: s.osDescription ?? '–' },
+            { label: 'Vai trò', span: 2, children: <Roles s={s} /> },
+            { label: 'Địa chỉ IP', span: 2, children: s.ipAddresses.length ? s.ipAddresses.join(', ') : '–' },
             { label: 'Khả năng', span: 2, children: s.capabilities.length ? s.capabilities.map(c => <Tag key={c}>{c}</Tag>) : '–' },
           ]} />
           {s.status === 'Online' && (

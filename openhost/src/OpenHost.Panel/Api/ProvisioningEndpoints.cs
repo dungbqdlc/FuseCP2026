@@ -14,13 +14,18 @@ public record ServiceItemDto(Guid Id, string ItemType, string Name, ItemStatus S
         new(i.Id, i.ItemType, i.Name, i.Status, i.Error, JsonDocument.Parse(i.PropertiesJson).RootElement.Clone(), i.CreatedAt);
 }
 
+/// <summary>Server behind one service kind of a package.</summary>
+public record PackageServerDto(string Kind, Guid ServerId, string ServerName, string? Os, bool Online, string? Ip);
+
+/// <remarks>Server* fields describe the web server (or main server); <see cref="Servers"/> lists every kind.</remarks>
 public record PackageDetailDto(PackageDto Package, string PlanName, string? ServerName, string? ServerOs, bool ServerOnline,
-    string? ServerIp, string SystemUser, string[] PhpVersions, string[] Features, QuotaUsageDto[] Quotas);
+    string? ServerIp, string SystemUser, string[] PhpVersions, string[] Features, QuotaUsageDto[] Quotas, PackageServerDto[] Servers);
 
 public record CreateWebsiteRequest(string Domain, string[]? Aliases, string? PhpVersion);
 public record UpdateWebsiteRequest(string[]? Aliases, string? PhpVersion, bool Enabled, bool ForceHttps);
 public record IssueSslRequest(bool ForceHttps);
-public record CreateDatabaseRequest(string Name, string Password);
+/// <param name="Engine">"mysql" (default) or "mssql".</param>
+public record CreateDatabaseRequest(string Name, string Password, string? Engine = null);
 public record PasswordRequest(string Password);
 public record CreateZoneRequest(string Zone);
 public record UpdateZoneRequest(DnsRecord[] Records);
@@ -52,14 +57,26 @@ public static class ProvisioningEndpoints
 
         g.MapGet("/", async (Guid packageId, PanelDbContext db, QuotaService quotas) =>
         {
-            var p = await db.Packages.Include(x => x.Plan).Include(x => x.Server).FirstAsync(x => x.Id == packageId);
-            var caps = (p.Server?.Capabilities ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries);
-            return new PackageDetailDto(PackageDto.From(p), p.Plan!.Name, p.Server?.Name, p.Server?.Os, p.Server?.Status == ServerStatus.Online,
-                (p.Server?.IpAddresses ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault(),
+            var p = await db.Packages.Include(x => x.Plan).Include(x => x.Server).Include(x => x.Services).ThenInclude(x => x.Server)
+                .AsNoTracking().FirstAsync(x => x.Id == packageId);
+            static string[] Caps(Server? s) => (s?.Capabilities ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries);
+            static string? Ip(Server? s) => (s?.IpAddresses ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+
+            var servers = ServiceKinds.All
+                .Select(k => (Kind: k, Server: ProvisioningService.ServerFor(p, k)))
+                // Explicit placements always show; the main server only for roles it actually offers.
+                .Where(x => x.Server is not null && (p.Services.Any(sv => sv.Kind == x.Kind) || ServiceKinds.RolesOf(x.Server.Capabilities).Contains(x.Kind)))
+                .Select(x => new PackageServerDto(x.Kind, x.Server!.Id, x.Server.Name, x.Server.Os, x.Server.Status == ServerStatus.Online, Ip(x.Server)))
+                .ToArray();
+            // A feature counts only when the server responsible for that kind of service offers it.
+            var features = servers
+                .SelectMany(sv => Caps(ProvisioningService.ServerFor(p, sv.Kind)).Where(c => c.Contains('.') && !c.StartsWith("system.") && ServiceKinds.OfJob(c) == sv.Kind))
+                .Distinct().Order().ToArray();
+            var web = ProvisioningService.ServerFor(p, ServiceKinds.Web);
+            return new PackageDetailDto(PackageDto.From(p), p.Plan!.Name, web?.Name, web?.Os, web?.Status == ServerStatus.Online, Ip(web),
                 ProvisioningService.SystemUserFor(p.Id),
-                caps.Where(c => c.StartsWith("php:")).Select(c => c[4..]).Order().ToArray(),
-                caps.Where(c => !c.StartsWith("php:") && !c.StartsWith("system.")).ToArray(),
-                (await quotas.GetUsageAsync(packageId)).ToArray());
+                Caps(web).Where(c => c.StartsWith("php:")).Select(c => c[4..]).Order().ToArray(),
+                features, (await quotas.GetUsageAsync(packageId)).ToArray(), servers);
         });
 
         g.MapGet("/items", async (Guid packageId, string? type, PanelDbContext db) =>
@@ -82,7 +99,7 @@ public static class ProvisioningEndpoints
         });
 
         g.MapPost("/databases", async (Guid packageId, CreateDatabaseRequest r, ClaimsPrincipal u, ProvisioningService svc) =>
-            Created(await svc.CreateDatabaseAsync(packageId, r.Name ?? "", r.Password ?? "", u.Id())));
+            Created(await svc.CreateDatabaseAsync(packageId, r.Name ?? "", r.Password ?? "", u.Id(), r.Engine)));
         g.MapPost("/databases/{itemId:guid}/password", async (Guid packageId, Guid itemId, PasswordRequest r, ClaimsPrincipal u, ProvisioningService svc) =>
             Results.Ok(ServiceItemDto.From(await svc.ChangeDatabasePasswordAsync(packageId, itemId, r.Password ?? "", u.Id()))));
         g.MapDelete("/databases/{itemId:guid}", async (Guid packageId, Guid itemId, ClaimsPrincipal u, ProvisioningService svc) =>

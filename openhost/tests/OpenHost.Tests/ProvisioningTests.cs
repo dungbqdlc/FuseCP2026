@@ -174,4 +174,67 @@ public class ProvisioningTests : IClassFixture<PanelFactory>
         var resp = await s.Customer.PostAsJsonAsync($"/api/packages/{s.PackageId}/databases", new CreateDatabaseRequest("wp", "S3cure-pass-123"), Json.Options);
         Assert.Equal(HttpStatusCode.Conflict, resp.StatusCode);
     }
+
+    [Fact]
+    public async Task Plan_places_databases_and_dns_on_dedicated_servers()
+    {
+        var admin = await _f.LoginAsync();
+        var web = new[] { JobTypes.WebSiteApply, JobTypes.FtpAccountApply }.ToDictionary(t => t, t => new RecordingHandler(t));
+        var dbh = new[] { JobTypes.DbMySqlCreate, JobTypes.DbMySqlDelete, JobTypes.DbMySqlPassword, JobTypes.DbMsSqlCreate }.ToDictionary(t => t, t => new RecordingHandler(t));
+        var dns = new[] { JobTypes.DnsZoneApply }.ToDictionary(t => t, t => new RecordingHandler(t));
+        await using var webAgent = await TestAgent.StartAsync(_f, admin, "roles-web", web.Values);
+        await using var dbAgent = await TestAgent.StartAsync(_f, admin, "roles-db", dbh.Values);
+        await using var dnsAgent = await TestAgent.StartAsync(_f, admin, "roles-dns", dns.Values);
+
+        QuotaDto[] quotas = [new(Quotas.MySqlDatabases, 2), new(Quotas.MsSqlDatabases, 1), new(Quotas.DnsZones, 1), new(Quotas.WebSites, 1), new(Quotas.WebDomains, 2)];
+
+        // A server that never offered MySQL cannot take that role.
+        var wrong = await admin.PostAsJsonAsync("/api/plans", new CreatePlanRequest("roles-bad", webAgent.ServerId, quotas,
+            [new PlanServiceDto(ServiceKinds.MySql, webAgent.ServerId)]), Json.Options);
+        Assert.Equal(HttpStatusCode.BadRequest, wrong.StatusCode);
+
+        var plan = (await (await admin.PostAsJsonAsync("/api/plans", new CreatePlanRequest("roles", webAgent.ServerId, quotas,
+            [new PlanServiceDto(ServiceKinds.MySql, dbAgent.ServerId), new PlanServiceDto(ServiceKinds.MsSql, dbAgent.ServerId), new PlanServiceDto(ServiceKinds.Dns, dnsAgent.ServerId)]), Json.Options))
+            .Content.ReadFromJsonAsync<PlanDto>(Json.Options))!;
+        Assert.Equal(3, plan.Services.Length);
+        var cust = await _f.CreateUserAsync(admin, "cust-roles", UserRole.Customer);
+        var pkg = (await (await admin.PostAsJsonAsync("/api/packages", new CreatePackageRequest("pkg-roles", cust.Id, plan.Id), Json.Options))
+            .Content.ReadFromJsonAsync<PackageDto>(Json.Options))!;
+        var c = await _f.LoginAsync("cust-roles", "password-1234");
+
+        var detail = (await c.GetFromJsonAsync<PackageDetailDto>($"/api/packages/{pkg.Id}", Json.Options))!;
+        Assert.Equal(dbAgent.ServerId, detail.Servers.Single(x => x.Kind == ServiceKinds.MySql).ServerId);
+        Assert.Equal(webAgent.ServerId, detail.Servers.Single(x => x.Kind == ServiceKinds.Web).ServerId);
+        Assert.Contains(JobTypes.DbMySqlCreate, detail.Features);
+        Assert.Contains(JobTypes.DnsZoneApply, detail.Features);
+
+        // The database lands on the DB server, and its user may connect from the web server's addresses.
+        var webIps = (await admin.GetFromJsonAsync<ServerDto>($"/api/servers/{webAgent.ServerId}", Json.Options))!.IpAddresses
+            .Where(i => !System.Net.IPAddress.IsLoopback(System.Net.IPAddress.Parse(i))).ToArray();
+        var created = await c.PostAsJsonAsync($"/api/packages/{pkg.Id}/databases", new CreateDatabaseRequest("app", "S3cure-pass-123"), Json.Options);
+        if (webIps.Length == 0)
+        {
+            Assert.Equal(HttpStatusCode.Conflict, created.StatusCode); // no address known for the web server
+            return;
+        }
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var item = (await created.Content.ReadFromJsonAsync<ServiceItemDto>(Json.Options))!;
+        await WaitItemAsync(c, pkg.Id, item.Id, ItemStatus.Active);
+        var payload = JsonDocument.Parse(dbh[JobTypes.DbMySqlCreate].Payloads.Single()).RootElement;
+        Assert.Equal(webIps, payload.GetProperty("hosts").EnumerateArray().Select(e => e.GetString()));
+        Assert.NotEqual("localhost", item.Properties.GetProperty("host").GetString());
+
+        // SQL Server databases go through the mssql jobs on their own server.
+        var ms = await c.PostAsJsonAsync($"/api/packages/{pkg.Id}/databases", new CreateDatabaseRequest("shop", "S3cure-pass-123", "mssql"), Json.Options);
+        Assert.Equal(HttpStatusCode.Created, ms.StatusCode);
+        Assert.Equal(Quotas.MsSqlDatabases, (await ms.Content.ReadFromJsonAsync<ServiceItemDto>(Json.Options))!.ItemType);
+        await Wait.ForAsync(() => Task.FromResult(dbh[JobTypes.DbMsSqlCreate].Payloads.IsEmpty ? null : "ok"));
+
+        // The DNS zone goes to the DNS server, but its default A record points at the web server.
+        var zone = await c.PostAsJsonAsync($"/api/packages/{pkg.Id}/dns-zones", new CreateZoneRequest("roles-test.vn"), Json.Options);
+        Assert.Equal(HttpStatusCode.Created, zone.StatusCode);
+        var zonePayload = await Wait.ForAsync(() => Task.FromResult(dns[JobTypes.DnsZoneApply].Payloads.TryPeek(out var z) ? z : null));
+        var a = JsonDocument.Parse(zonePayload).RootElement.GetProperty("records").EnumerateArray().First(r => r.GetProperty("type").GetString() == "A");
+        Assert.Contains(a.GetProperty("content").GetString(), webIps);
+    }
 }

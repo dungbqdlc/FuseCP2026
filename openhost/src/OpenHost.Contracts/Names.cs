@@ -45,4 +45,8 @@ public static partial class Names
     {
         if (!ok) throw new ArgumentException($"Invalid {what}.");
     }
+
+    /// <summary>MySQL account host: "localhost" or a literal IP address. No wildcards.</summary>
+    public static bool IsDbHost(string? s) =>
+        s == "localhost" || (s is { Length: > 0 and <= 45 } && System.Net.IPAddress.TryParse(s, out var ip) && ip.ToString() == s);
 }

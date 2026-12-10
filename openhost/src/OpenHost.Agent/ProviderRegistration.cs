@@ -1,5 +1,6 @@
 using System.Text.Json;
 using OpenHost.Agent.Handlers;
+using OpenHost.Contracts;
 using OpenHost.Providers;
 using OpenHost.Providers.Linux;
 
@@ -21,6 +22,14 @@ public static class ProviderRegistration
     /// <summary>Extra capability strings (beyond job types) that tell the panel what a server offers, e.g. "php:8.3".</summary>
     public static IEnumerable<string> ExtraCapabilities(LinuxSettings s) =>
         s.Nginx.Enabled ? s.Nginx.PhpVersions.Select(v => $"php:{v}") : [];
+
+    private static void AddDatabaseHandlers(IServiceCollection services, string create, string delete, string password, Func<IServiceProvider, IDatabaseServer>? engine = null)
+    {
+        engine ??= sp => sp.GetRequiredService<IDatabaseServer>();
+        services.AddSingleton<IJobHandler>(sp => new DbCreateHandler(engine(sp), create));
+        services.AddSingleton<IJobHandler>(sp => new DbDeleteHandler(engine(sp), delete));
+        services.AddSingleton<IJobHandler>(sp => new DbPasswordHandler(engine(sp), password));
+    }
 
     public static void AddProviders(IServiceCollection services, string dataDir)
     {
@@ -45,9 +54,7 @@ public static class ProviderRegistration
         if (s.MariaDb.Enabled)
         {
             services.AddSingleton<IDatabaseServer>(sp => new MariaDbServer(s.MariaDb, sp.GetRequiredService<ICommandRunner>()));
-            services.AddSingleton<IJobHandler, DbCreateHandler>();
-            services.AddSingleton<IJobHandler, DbDeleteHandler>();
-            services.AddSingleton<IJobHandler, DbPasswordHandler>();
+            AddDatabaseHandlers(services, JobTypes.DbMySqlCreate, JobTypes.DbMySqlDelete, JobTypes.DbMySqlPassword);
         }
         if (s.PowerDns.Enabled)
         {

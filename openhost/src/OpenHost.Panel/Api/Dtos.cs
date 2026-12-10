@@ -13,11 +13,13 @@ public record CreateUserRequest(string Username, string Password, string? Email,
 
 public record ServerDto(Guid Id, string Name, string? Hostname, string? Os, string? OsDescription, string? AgentVersion,
     ServerStatus Status, DateTimeOffset? LastSeenAt, string[] Capabilities, double? CpuPercent,
-    long? MemoryTotalBytes, long? MemoryUsedBytes, long? DiskTotalBytes, long? DiskFreeBytes, bool Enrolled)
+    long? MemoryTotalBytes, long? MemoryUsedBytes, long? DiskTotalBytes, long? DiskFreeBytes, bool Enrolled,
+    string[] Roles, string[] IpAddresses)
 {
     public static ServerDto From(Server s) => new(s.Id, s.Name, s.Hostname, s.Os, s.OsDescription, s.AgentVersion, s.Status,
         s.LastSeenAt, string.IsNullOrEmpty(s.Capabilities) ? [] : s.Capabilities.Split(','), s.CpuPercent,
-        s.MemoryTotalBytes, s.MemoryUsedBytes, s.DiskTotalBytes, s.DiskFreeBytes, s.CertificateThumbprint is not null);
+        s.MemoryTotalBytes, s.MemoryUsedBytes, s.DiskTotalBytes, s.DiskFreeBytes, s.CertificateThumbprint is not null,
+        Domain.ServiceKinds.RolesOf(s.Capabilities), (s.IpAddresses ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries));
 }
 public record CreateServerRequest(string Name);
 public record EnrollmentTokenResponse(string Token, DateTimeOffset ExpiresAt, string LinuxInstallCommand, string WindowsInstallCommand);
@@ -26,12 +28,15 @@ public record EnrollRequest(string Token, string CsrPem);
 public record EnrollResponse(Guid ServerId, string CertificatePem, string CaCertificatePem);
 
 public record QuotaDto(string Key, long Limit);
-public record PlanDto(Guid Id, string Name, Guid OwnerId, Guid? ServerId, QuotaDto[] Quotas)
+public record PlanServiceDto(string Kind, Guid ServerId);
+public record PlanDto(Guid Id, string Name, Guid OwnerId, Guid? ServerId, QuotaDto[] Quotas, PlanServiceDto[] Services)
 {
     public static PlanDto From(HostingPlan p) => new(p.Id, p.Name, p.OwnerId, p.ServerId,
-        p.Quotas.OrderBy(q => q.QuotaKey).Select(q => new QuotaDto(q.QuotaKey, q.Limit)).ToArray());
+        p.Quotas.OrderBy(q => q.QuotaKey).Select(q => new QuotaDto(q.QuotaKey, q.Limit)).ToArray(),
+        p.Services.OrderBy(s => s.Kind).Select(s => new PlanServiceDto(s.Kind, s.ServerId)).ToArray());
 }
-public record CreatePlanRequest(string Name, Guid? ServerId, QuotaDto[] Quotas);
+/// <param name="ServerId">Main server: hosts every service kind not listed in <paramref name="Services"/>.</param>
+public record CreatePlanRequest(string Name, Guid? ServerId, QuotaDto[] Quotas, PlanServiceDto[]? Services = null);
 
 public record PackageDto(Guid Id, string Name, Guid CustomerId, Guid PlanId, Guid? ServerId, PackageStatus Status, DateTimeOffset CreatedAt)
 {

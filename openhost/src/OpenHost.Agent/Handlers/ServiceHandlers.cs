@@ -71,37 +71,38 @@ public sealed class SslIssueHandler(IOsManager os, IWebServer web, ICertificateM
     }
 }
 
-public sealed class DbCreateHandler(IDatabaseServer db) : IJobHandler
+/// <summary>Database jobs are the same for every engine; one handler instance per engine and job type.</summary>
+public sealed class DbCreateHandler(IDatabaseServer db, string jobType) : IJobHandler
 {
-    public string JobType => JobTypes.DbMySqlCreate;
+    public string JobType => jobType;
     public async Task<JobOutcome> HandleAsync(JsonElement payload, CancellationToken ct)
     {
-        var p = PayloadJson.Deserialize<DbMySqlCreate>(payload);
+        var p = PayloadJson.Deserialize<DbCreate>(payload);
         await db.CreateDatabaseAsync(p.Database, ct);
-        await db.CreateOrUpdateUserAsync(p.User, p.Password, [p.Database], ct);
+        await db.CreateOrUpdateUserAsync(p.User, p.Password, [p.Database], p.Hosts ?? [], ct);
         return JobOutcome.Ok(new { engine = db.Engine });
     }
 }
 
-public sealed class DbDeleteHandler(IDatabaseServer db) : IJobHandler
+public sealed class DbDeleteHandler(IDatabaseServer db, string jobType) : IJobHandler
 {
-    public string JobType => JobTypes.DbMySqlDelete;
+    public string JobType => jobType;
     public async Task<JobOutcome> HandleAsync(JsonElement payload, CancellationToken ct)
     {
-        var p = PayloadJson.Deserialize<DbMySqlDelete>(payload);
+        var p = PayloadJson.Deserialize<DbDelete>(payload);
         await db.DeleteUserAsync(p.User, ct);
         await db.DeleteDatabaseAsync(p.Database, ct);
         return JobOutcome.Ok();
     }
 }
 
-public sealed class DbPasswordHandler(IDatabaseServer db) : IJobHandler
+public sealed class DbPasswordHandler(IDatabaseServer db, string jobType) : IJobHandler
 {
-    public string JobType => JobTypes.DbMySqlPassword;
+    public string JobType => jobType;
     public async Task<JobOutcome> HandleAsync(JsonElement payload, CancellationToken ct)
     {
-        var p = PayloadJson.Deserialize<DbMySqlPassword>(payload);
-        await db.CreateOrUpdateUserAsync(p.User, p.Password, [p.Database], ct);
+        var p = PayloadJson.Deserialize<DbPassword>(payload);
+        await db.CreateOrUpdateUserAsync(p.User, p.Password, [p.Database], p.Hosts ?? [], ct);
         return JobOutcome.Ok();
     }
 }
