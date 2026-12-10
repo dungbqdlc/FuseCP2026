@@ -89,6 +89,12 @@ public static class ProviderRegistration
             services.AddSingleton<IJobHandler>(new WebSiteApplyHandler(os, web, certs));
             services.AddSingleton<IJobHandler>(new WebSiteDeleteHandler(os, web));
             if (certs is not null) services.AddSingleton<IJobHandler>(new SslIssueHandler(os, web, certs));
+            if (s.Nginx.Upgrade.Enabled)
+            {
+                var upgrader = new NginxUpgrader(s.Nginx, run);
+                services.AddSingleton<IJobHandler>(new NginxCheckHandler(upgrader));
+                services.AddSingleton<IJobHandler>(new NginxUpgradeHandler(upgrader));
+            }
         }
         if (s.MariaDb.Enabled)
             AddDatabaseHandlers(services, new MariaDbServer(s.MariaDb, run), JobTypes.DbMySqlCreate, JobTypes.DbMySqlDelete, JobTypes.DbMySqlPassword);

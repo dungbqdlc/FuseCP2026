@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using OpenHost.Contracts;
 using OpenHost.Providers;
+using OpenHost.Providers.Linux;
 
 namespace OpenHost.Agent.Handlers;
 
@@ -28,4 +29,16 @@ public sealed class SystemInfoHandler : IJobHandler
             agentVersion = AgentInfo.Version,
             uptimeSeconds = Environment.TickCount64 / 1000,
         }));
+}
+
+public sealed class NginxCheckHandler(NginxUpgrader upgrader) : IJobHandler
+{
+    public string JobType => JobTypes.SystemNginxCheck;
+    public async Task<JobOutcome> HandleAsync(JsonElement payload, CancellationToken ct) => JobOutcome.Ok(await upgrader.CheckAsync(ct));
+}
+
+public sealed class NginxUpgradeHandler(NginxUpgrader upgrader) : IJobHandler
+{
+    public string JobType => JobTypes.SystemNginxUpgrade;
+    public async Task<JobOutcome> HandleAsync(JsonElement payload, CancellationToken ct) => JobOutcome.Ok(await upgrader.UpgradeAsync(ct));
 }

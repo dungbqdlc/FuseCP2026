@@ -5,6 +5,10 @@ public static class JobTypes
 {
     public const string SystemPing = "system.ping";
     public const string SystemInfo = "system.info";
+    /// <summary>Linux: installed / running / available nginx version (admin only).</summary>
+    public const string SystemNginxCheck = "system.nginx.check";
+    /// <summary>Linux: upgrade nginx and its modules from the OS repositories, test config, restart (admin only).</summary>
+    public const string SystemNginxUpgrade = "system.nginx.upgrade";
 
     public const string WebSiteApply = "web.site.apply";
     public const string WebSiteDelete = "web.site.delete";

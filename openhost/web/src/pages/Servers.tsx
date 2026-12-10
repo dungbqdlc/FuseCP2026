@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import {
-  App, Button, Card, Col, Descriptions, Drawer, Form, Input, Modal, Progress, Row, Space, Table, Tabs, Tag, Tooltip, Typography,
+  Alert, App, Button, Card, Col, Descriptions, Drawer, Form, Input, Modal, Popconfirm, Progress, Row, Space, Table, Tabs, Tag, Tooltip, Typography,
 } from 'antd'
-import { CodeOutlined, PlusOutlined, ReloadOutlined, ThunderboltOutlined } from '@ant-design/icons'
+import { CloudUploadOutlined, CodeOutlined, PlusOutlined, ReloadOutlined, SearchOutlined, ThunderboltOutlined } from '@ant-design/icons'
 import { api, bytes, post, type EnrollmentToken, type Job, type Server } from '../api'
 import { JobStatus, OsIcon, ServerStatus, ago, pct } from './common'
 import { SERVICE_KINDS } from '../quotas'
@@ -166,7 +166,7 @@ function ServerDrawer({ server, onClose }: { server?: Server; onClose: () => voi
             { label: 'Hệ điều hành', span: 2, children: s.osDescription ?? '–' },
             { label: 'Vai trò', span: 2, children: <Roles s={s} /> },
             { label: 'Địa chỉ IP', span: 2, children: s.ipAddresses.length ? s.ipAddresses.join(', ') : '–' },
-            { label: 'Khả năng', span: 2, children: s.capabilities.length ? s.capabilities.map(c => <Tag key={c}>{c}</Tag>) : '–' },
+            { label: 'Khả năng', span: 2, children: s.capabilities.length ? <Space size={[4, 4]} wrap>{s.capabilities.map(c => <Tag key={c}>{c}</Tag>)}</Space> : '–' },
           ]} />
           {s.status === 'Online' && (
             <Row gutter={12} style={{ margin: '16px 0' }}>
@@ -182,6 +182,7 @@ function ServerDrawer({ server, onClose }: { server?: Server; onClose: () => voi
                 : <Typography.Text type="danger">{result.error}</Typography.Text>}
             </Card>
           )}
+          {s.status === 'Online' && s.capabilities.includes('system.nginx.upgrade') && <NginxCard server={s} onDone={() => loadJobs(s)} />}
           <Typography.Title level={5}>Lịch sử tác vụ</Typography.Title>
           <Table size="small" rowKey="id" dataSource={jobs} pagination={{ pageSize: 8 }} locale={{ emptyText: 'Chưa có tác vụ' }} columns={[
             { title: 'Tác vụ', dataIndex: 'type', render: t => <Typography.Text code>{t}</Typography.Text> },
@@ -192,5 +193,67 @@ function ServerDrawer({ server, onClose }: { server?: Server; onClose: () => voi
         </>
       )}
     </Drawer>
+  )
+}
+
+type NginxInfo = { packageManager: string; running?: string; installed?: string; candidate?: string; updateAvailable: boolean; packages: string[] }
+type NginxUpgrade = { before?: string; after?: string; packageBefore?: string; packageAfter?: string; packages: string[]; changed: boolean }
+
+async function runJob<T>(serverId: string, type: string, maxSeconds: number): Promise<T> {
+  let j = await post<Job>(`/api/servers/${serverId}/jobs`, { type })
+  const until = Date.now() + maxSeconds * 1000
+  while ((j.status === 'Pending' || j.status === 'Running') && Date.now() < until) {
+    await new Promise(r => setTimeout(r, 1500))
+    j = await api<Job>(`/api/jobs/${j.id}`)
+  }
+  if (j.status === 'Succeeded' && j.resultJson) return JSON.parse(j.resultJson) as T
+  throw new Error(j.error || (j.status === 'Pending' || j.status === 'Running' ? 'Tác vụ vẫn đang chạy, xem lại trong lịch sử tác vụ.' : 'Tác vụ thất bại'))
+}
+
+/** Admin: check the nginx version on a Linux web server and upgrade it from the OS repositories. */
+function NginxCard({ server, onDone }: { server: Server; onDone: () => void }) {
+  const { message } = App.useApp()
+  const [info, setInfo] = useState<NginxInfo>()
+  const [upgraded, setUpgraded] = useState<NginxUpgrade>()
+  const [busy, setBusy] = useState<'check' | 'upgrade'>()
+  const [error, setError] = useState<string>()
+  useEffect(() => { setInfo(undefined); setUpgraded(undefined); setError(undefined) }, [server.id])
+
+  async function go(kind: 'check' | 'upgrade') {
+    setBusy(kind); setError(undefined)
+    try {
+      if (kind === 'check') setInfo(await runJob<NginxInfo>(server.id, 'system.nginx.check', 180))
+      else {
+        const r = await runJob<NginxUpgrade>(server.id, 'system.nginx.upgrade', 900)
+        setUpgraded(r)
+        message.success(r.changed ? `Đã nâng cấp nginx ${r.packageBefore} → ${r.packageAfter}` : `nginx đã là bản mới nhất (${r.packageAfter})`)
+        setInfo(await runJob<NginxInfo>(server.id, 'system.nginx.check', 180))
+      }
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setBusy(undefined); onDone() }
+  }
+
+  return (
+    <Card size="small" style={{ marginBottom: 16 }} title="Nginx"
+      extra={<Space>
+        <Button size="small" icon={<SearchOutlined />} loading={busy === 'check'} disabled={!!busy} onClick={() => go('check')}>Kiểm tra phiên bản</Button>
+        <Popconfirm title="Nâng cấp nginx?" okText="Nâng cấp" disabled={!info?.updateAvailable}
+          description={<div style={{ maxWidth: 320 }}>Cập nhật nginx và các module từ kho phần mềm của máy chủ, giữ nguyên cấu hình, kiểm tra cấu hình (nginx -t) rồi khởi động lại nginx. Website có thể gián đoạn vài giây.</div>}
+          onConfirm={() => go('upgrade')}>
+          <Button size="small" type="primary" icon={<CloudUploadOutlined />} loading={busy === 'upgrade'} disabled={!!busy || !info?.updateAvailable}>Nâng cấp</Button>
+        </Popconfirm>
+      </Space>}>
+      {!info && !error && <Typography.Text type="secondary">Bấm “Kiểm tra phiên bản” để xem bản đang chạy và bản mới có trong kho.</Typography.Text>}
+      {info && <Descriptions column={2} size="small" items={[
+        { label: 'Đang chạy', children: info.running ? <Tag>nginx/{info.running}</Tag> : '–' },
+        { label: 'Trình quản lý gói', children: info.packageManager },
+        { label: 'Gói đã cài', children: info.installed ?? '–' },
+        { label: 'Bản mới nhất', children: info.candidate ? <Space>{info.candidate}{info.updateAvailable ? <Tag color="orange">Có bản mới</Tag> : <Tag color="green">Mới nhất</Tag>}</Space> : '–' },
+        { label: 'Gói nâng cấp cùng', span: 2, children: <Space size={[4, 4]} wrap>{info.packages.map(p => <Tag key={p} bordered={false}>{p}</Tag>)}</Space> },
+      ]} />}
+      {upgraded && <Alert style={{ marginTop: 8 }} type="success" showIcon
+        message={upgraded.changed ? `Đã nâng cấp nginx ${upgraded.packageBefore} → ${upgraded.packageAfter}` : `nginx đã là bản mới nhất (${upgraded.packageAfter})`}
+        description={`nginx -t đạt, đã khởi động lại. Đang chạy nginx/${upgraded.after}. Gói: ${upgraded.packages.join(', ')}`} />}
+      {error && <Alert style={{ marginTop: 8 }} type="error" showIcon message="Không thực hiện được" description={error} />}
+    </Card>
   )
 }

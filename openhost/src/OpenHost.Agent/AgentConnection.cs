@@ -80,6 +80,9 @@ public sealed class AgentConnection(IEnumerable<IJobHandler> handlers, ILogger<A
         } while (await timer.WaitForNextTickAsync(ct));
     }
 
+    /// <summary>Job results are read by the web UI, so use camelCase like the panel API.</summary>
+    private static readonly JsonSerializerOptions ResultJson = new(JsonSerializerDefaults.Web);
+
     internal async Task RunJobAsync(IClientStreamWriter<AgentMessage> writer, JobRequest job, CancellationToken ct)
     {
         await _concurrency.WaitAsync(ct);
@@ -97,7 +100,7 @@ public sealed class AgentConnection(IEnumerable<IJobHandler> handlers, ILogger<A
                 var outcome = await handler.HandleAsync(doc.RootElement, ct);
                 result.Success = outcome.Success;
                 result.Error = outcome.Error ?? "";
-                result.ResultJson = outcome.Result is null ? "" : JsonSerializer.Serialize(outcome.Result);
+                result.ResultJson = outcome.Result is null ? "" : JsonSerializer.Serialize(outcome.Result, ResultJson);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

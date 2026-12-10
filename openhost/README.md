@@ -91,6 +91,13 @@ WAF (ModSecurity v3 + OWASP CRS) on nginx: install `libnginx-mod-http-modsecurit
 switched between `off`, `detect` (log only, matches go to the site's error log) and `on` (block with 403).
 CRS file paths can be changed with `waf.crsIncludes`.
 
+Nginx upgrade from the panel (admin > Servers > a Linux web server > Nginx): checks the running, installed and
+newest package version, then upgrades nginx together with its `nginx-*` / `libnginx-mod-*` packages from the
+server's own repositories (keeping config files), runs `nginx -t` and restarts nginx. If the config test fails,
+nginx is not restarted. Set `nginx.upgrade.restartCommand` (default `systemctl restart nginx`) or
+`nginx.upgrade.enabled: false` in `providers.json`. To get newer mainline versions, add the nginx.org repository
+on the server first; note its package does not ship Debian's `libnginx-mod-*` modules (ModSecurity).
+
 Dedicated MariaDB server: `{ "mariaDb": { "enabled": true } }`. MariaDB must listen on the network
 (`bind-address = 0.0.0.0`). Database users are created only for the web server's IP addresses.
 

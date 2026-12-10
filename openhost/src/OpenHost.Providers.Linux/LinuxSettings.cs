@@ -40,12 +40,28 @@ public sealed class NginxSettings
     public string[] PhpTestCommand { get; set; } = ["php-fpm{v}", "-t"];
     public string[] PhpReloadCommand { get; set; } = ["systemctl", "reload", "php{v}-fpm"];
     public WafSettings Waf { get; set; } = new();
+    public NginxUpgradeSettings Upgrade { get; set; } = new();
 }
 
 /// <summary>
 /// ModSecurity v3 + OWASP Core Rule Set (Debian/Ubuntu: libnginx-mod-http-modsecurity modsecurity-crs).
 /// Rules are loaded once at http level; each site only switches the engine on, in blocking or log-only mode.
 /// </summary>
+/// <summary>Upgrading nginx from the panel, through the OS package manager.</summary>
+public sealed class NginxUpgradeSettings
+{
+    /// <summary>Lets the panel check for and install nginx package updates.</summary>
+    public bool Enabled { get; set; } = true;
+    /// <summary>"auto" (apt-get if present, else dnf), "apt" or "dnf".</summary>
+    public string PackageManager { get; set; } = "auto";
+    /// <summary>
+    /// Run after a successful upgrade and config test so the new binary is used.
+    /// Debian's package already hot-swaps the binary; a restart is the portable choice.
+    /// </summary>
+    public string[] RestartCommand { get; set; } = ["systemctl", "restart", "nginx"];
+    public string[] VersionCommand { get; set; } = ["nginx", "-v"];
+}
+
 public sealed class WafSettings
 {
     public bool Enabled { get; set; }
