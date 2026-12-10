@@ -9,7 +9,7 @@ using OpenHost.Providers;
 namespace OpenHost.Agent;
 
 /// <summary>One session with the panel: hello, then heartbeats out and jobs in, until the stream ends.</summary>
-public sealed class AgentConnection(IEnumerable<IJobHandler> handlers, ILogger<AgentConnection> log)
+public sealed class AgentConnection(IEnumerable<IJobHandler> handlers, ILogger<AgentConnection> log, IEnumerable<string>? extraCapabilities = null)
 {
     private readonly Dictionary<string, IJobHandler> _handlers = handlers.ToDictionary(h => h.JobType);
     private readonly SemaphoreSlim _writeLock = new(1, 1);
@@ -39,7 +39,8 @@ public sealed class AgentConnection(IEnumerable<IJobHandler> handlers, ILogger<A
             Os = AgentInfo.Os,
             OsDescription = RuntimeInformation.OSDescription,
         };
-        hello.Capabilities.AddRange(_handlers.Keys.Order());
+        hello.Capabilities.AddRange(_handlers.Keys.Concat(extraCapabilities ?? []).Order());
+        hello.IpAddresses.AddRange(AgentInfo.IpAddresses());
         await WriteAsync(call.RequestStream, new AgentMessage { Hello = hello }, ct);
 
         using var sessionCts = CancellationTokenSource.CreateLinkedTokenSource(ct);

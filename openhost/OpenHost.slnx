@@ -4,6 +4,7 @@
     <Project Path="src/OpenHost.Contracts/OpenHost.Contracts.csproj" />
     <Project Path="src/OpenHost.Panel/OpenHost.Panel.csproj" />
     <Project Path="src/OpenHost.Providers.Abstractions/OpenHost.Providers.Abstractions.csproj" />
+    <Project Path="src/OpenHost.Providers.Linux/OpenHost.Providers.Linux.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/OpenHost.Tests/OpenHost.Tests.csproj" />

@@ -35,6 +35,8 @@ public class Server
     public DateTimeOffset? LastSeenAt { get; set; }
     /// <summary>Comma-separated job types the agent reported it can run.</summary>
     public string? Capabilities { get; set; }
+    /// <summary>Comma-separated addresses reported by the agent; the first one is used for default DNS records.</summary>
+    public string? IpAddresses { get; set; }
 
     /// <summary>SHA-256 thumbprint of the client certificate issued at enrollment.</summary>
     public string? CertificateThumbprint { get; set; }
@@ -90,12 +92,21 @@ public class Package
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
-/// <summary>A provisioned resource inside a package: a website, database, DNS zone, FTP account...</summary>
+public enum ItemStatus { Provisioning = 0, Active = 1, Failed = 2, Deleting = 3 }
+
+/// <summary>
+/// A provisioned resource inside a package: a website, database, DNS zone, FTP account...
+/// (ItemType, Name) is unique across the panel, so two customers can never claim the same domain or database.
+/// </summary>
 public class ServiceItem
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid PackageId { get; set; }
     public Package? Package { get; set; }
+    /// <summary>E.g. a "web.domains" item belongs to its "web.sites" item.</summary>
+    public Guid? ParentItemId { get; set; }
+    public ItemStatus Status { get; set; } = ItemStatus.Provisioning;
+    public string? Error { get; set; }
     /// <summary>Quota key this item counts against, e.g. "web.sites".</summary>
     public required string ItemType { get; set; }
     public required string Name { get; set; }
@@ -113,7 +124,14 @@ public class Job
     public Guid ServerId { get; set; }
     public Server? Server { get; set; }
     public required string Type { get; set; }
+    /// <summary>JSON, or Data Protection ciphertext when <see cref="Sensitive"/>; wiped once the job ends.</summary>
     public string PayloadJson { get; set; } = "{}";
+    /// <summary>Payload holds secrets (passwords).</summary>
+    public bool Sensitive { get; set; }
+    /// <summary>Item whose status follows this job.</summary>
+    public Guid? ServiceItemId { get; set; }
+    /// <summary>For delete jobs: remove the item (and its children) once the agent confirms.</summary>
+    public bool DeletesItem { get; set; }
     public JobStatus Status { get; set; } = JobStatus.Pending;
     public int Attempts { get; set; }
     public int MaxAttempts { get; set; } = 3;

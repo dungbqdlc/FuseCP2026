@@ -1,5 +1,6 @@
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Server.Kestrel.Https;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.FileProviders;
@@ -68,6 +69,9 @@ builder.Services.AddRateLimiter(o =>
 
 builder.Services.ConfigureHttpJsonOptions(o =>
     o.SerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter()));
+builder.Services.AddDataProtection()
+    .SetApplicationName("OpenHost.Panel")
+    .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(Path.GetFullPath(panel.DataDir), "keys")));
 builder.Services.AddGrpc();
 builder.Services.AddProblemDetails();
 builder.Services.AddSingleton<CertificateAuthority>();
@@ -77,6 +81,7 @@ builder.Services.AddSingleton<TokenService>();
 builder.Services.AddScoped<AccessControl>();
 builder.Services.AddScoped<JobService>();
 builder.Services.AddScoped<QuotaService>();
+builder.Services.AddScoped<ProvisioningService>();
 builder.Services.AddScoped<Audit>();
 
 var app = builder.Build();
@@ -103,6 +108,7 @@ app.MapAuth();
 app.MapUsers();
 app.MapServers();
 app.MapPlansAndPackages();
+app.MapProvisioning();
 app.MapGrpcService<AgentGatewayService>();
 app.MapFallbackToFile("index.html");
 

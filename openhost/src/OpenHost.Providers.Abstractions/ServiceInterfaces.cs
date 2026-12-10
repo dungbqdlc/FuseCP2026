@@ -1,34 +1,54 @@
 namespace OpenHost.Providers;
 
 // Platform-neutral service contracts. Each has a Linux and a Windows implementation
-// (see the design doc): Nginx/Apache vs IIS, MariaDB/PostgreSQL vs SQL Server, and so on.
-// Only operations every platform can honour belong here; platform extras go in provider settings.
-
-public enum SiteState { Running, Stopped }
+// (Nginx vs IIS, MariaDB vs SQL Server, ...). Only operations every platform can honour belong here.
+// Every method is idempotent: calling it twice leaves the server in the same state as calling it once.
 
 public sealed record WebSiteSpec(
     string SiteId,
-    string SystemUser,          // Linux user or Windows app pool identity that owns the files
-    string RootPath,
+    string SystemUser,
     IReadOnlyList<string> Domains,
-    string Runtime,             // e.g. "php-8.3", "static", "aspnetcore"
-    bool HttpsRedirect);
+    string? PhpVersion,
+    bool Enabled,
+    string DocumentRoot,
+    string? TlsCertificatePath = null,
+    string? TlsKeyPath = null,
+    bool ForceHttps = false);
+
+public interface IOsManager
+{
+    /// <summary>Home directory of a hosting account; websites live under it.</summary>
+    string HomeOf(string systemUser);
+    Task EnsureSystemUserAsync(string systemUser, CancellationToken ct);
+    Task DeleteSystemUserAsync(string systemUser, CancellationToken ct);
+    Task EnsureDirectoryAsync(string path, string systemUser, CancellationToken ct);
+    /// <summary>Writes a file inside the account's home, owned by the account.</summary>
+    Task WriteOwnedFileAsync(string path, string content, string systemUser, CancellationToken ct);
+    Task<long> GetDirectorySizeBytesAsync(string path, CancellationToken ct);
+}
 
 public interface IWebServer
 {
-    Task CreateOrUpdateSiteAsync(WebSiteSpec site, CancellationToken ct);
-    Task DeleteSiteAsync(string siteId, CancellationToken ct);
-    Task SetSiteStateAsync(string siteId, SiteState state, CancellationToken ct);
-    Task InstallCertificateAsync(string siteId, string certificatePem, string privateKeyPem, CancellationToken ct);
-    Task<IReadOnlyList<string>> ListSitesAsync(CancellationToken ct);
+    string Kind { get; }
+    /// <summary>Default document root for a site, e.g. /var/www/openhost/USER/DOMAIN/public_html.</summary>
+    string DocumentRootFor(string systemUser, string primaryDomain);
+    Task ApplySiteAsync(WebSiteSpec site, CancellationToken ct);
+    Task DeleteSiteAsync(string siteId, string systemUser, CancellationToken ct);
 }
 
-public sealed record DatabaseSpec(string Name, string Owner, long? QuotaMb);
+public sealed record IssuedCertificate(string CertificatePath, string KeyPath, DateTimeOffset? NotAfter);
+
+public interface ICertificateManager
+{
+    Task<IssuedCertificate> IssueAsync(string siteId, IReadOnlyList<string> domains, string webRoot, CancellationToken ct);
+    /// <summary>A certificate issued earlier for this site, if one exists.</summary>
+    IssuedCertificate? Find(string siteId, string primaryDomain);
+}
 
 public interface IDatabaseServer
 {
-    string Engine { get; } // "mariadb", "mysql", "postgresql", "mssql"
-    Task CreateDatabaseAsync(DatabaseSpec database, CancellationToken ct);
+    string Engine { get; }
+    Task CreateDatabaseAsync(string name, CancellationToken ct);
     Task DeleteDatabaseAsync(string name, CancellationToken ct);
     Task CreateOrUpdateUserAsync(string user, string password, IReadOnlyList<string> databases, CancellationToken ct);
     Task DeleteUserAsync(string user, CancellationToken ct);
@@ -39,21 +59,14 @@ public sealed record DnsRecordSpec(string Name, string Type, string Content, int
 
 public interface IDnsServer
 {
-    Task CreateOrReplaceZoneAsync(string zone, IReadOnlyList<DnsRecordSpec> records, CancellationToken ct);
+    /// <summary>Creates the zone if missing and replaces its records (SOA and NS stay under provider control).</summary>
+    Task ApplyZoneAsync(string zone, IReadOnlyList<DnsRecordSpec> records, CancellationToken ct);
     Task DeleteZoneAsync(string zone, CancellationToken ct);
     Task<IReadOnlyList<DnsRecordSpec>> GetRecordsAsync(string zone, CancellationToken ct);
 }
 
 public interface IFtpServer
 {
-    Task CreateOrUpdateAccountAsync(string username, string password, string homePath, string systemUser, CancellationToken ct);
+    Task ApplyAccountAsync(string username, string password, string homePath, string systemUser, CancellationToken ct);
     Task DeleteAccountAsync(string username, CancellationToken ct);
-}
-
-public interface IOsManager
-{
-    Task EnsureSystemUserAsync(string username, string homePath, CancellationToken ct);
-    Task DeleteSystemUserAsync(string username, CancellationToken ct);
-    Task SetDiskQuotaAsync(string username, long quotaMb, CancellationToken ct);
-    Task<long> GetDirectorySizeBytesAsync(string path, CancellationToken ct);
 }

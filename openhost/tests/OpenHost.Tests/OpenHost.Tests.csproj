@@ -12,6 +12,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\OpenHost.Panel\OpenHost.Panel.csproj" />
     <ProjectReference Include="..\..\src\OpenHost.Agent\OpenHost.Agent.csproj" />
+    <ProjectReference Include="..\..\src\OpenHost.Providers.Linux\OpenHost.Providers.Linux.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Using Include="Xunit" />

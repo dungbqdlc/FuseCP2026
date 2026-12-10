@@ -96,6 +96,9 @@ namespace OpenHost.Panel.Data.Migrations
                     b.Property<Guid?>("CreatedById")
                         .HasColumnType("uuid");
 
+                    b.Property<bool>("DeletesItem")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("Error")
                         .HasColumnType("text");
 
@@ -112,7 +115,13 @@ namespace OpenHost.Panel.Data.Migrations
                     b.Property<string>("ResultJson")
                         .HasColumnType("text");
 
+                    b.Property<bool>("Sensitive")
+                        .HasColumnType("boolean");
+
                     b.Property<Guid>("ServerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("ServiceItemId")
                         .HasColumnType("uuid");
 
                     b.Property<DateTimeOffset?>("StartedAt")
@@ -223,6 +232,9 @@ namespace OpenHost.Panel.Data.Migrations
                     b.Property<string>("Hostname")
                         .HasColumnType("text");
 
+                    b.Property<string>("IpAddresses")
+                        .HasColumnType("text");
+
                     b.Property<DateTimeOffset?>("LastSeenAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -263,6 +275,9 @@ namespace OpenHost.Panel.Data.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("Error")
+                        .HasColumnType("text");
+
                     b.Property<string>("ItemType")
                         .IsRequired()
                         .HasMaxLength(64)
@@ -276,6 +291,9 @@ namespace OpenHost.Panel.Data.Migrations
                     b.Property<Guid>("PackageId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("ParentItemId")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("PropertiesJson")
                         .IsRequired()
                         .HasColumnType("text");
@@ -283,9 +301,14 @@ namespace OpenHost.Panel.Data.Migrations
                     b.Property<Guid?>("ServerId")
                         .HasColumnType("uuid");
 
+                    b.Property<int>("Status")
+                        .HasColumnType("integer");
+
                     b.HasKey("Id");
 
                     b.HasIndex("PackageId");
+
+                    b.HasIndex("ParentItemId");
 
                     b.HasIndex("ItemType", "Name")
                         .IsUnique();

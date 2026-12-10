@@ -1,0 +1,35 @@
+using System.Text.Json;
+
+namespace OpenHost.Contracts.Payloads;
+
+// Job payloads shared by panel and agent. Every job is idempotent: "apply" means
+// "make the server match this", so re-sending a job after a lost connection is safe.
+
+/// <param name="SiteId">Stable id from the panel; names config files, pools and logs.</param>
+/// <param name="SystemUser">OS account that owns the files and runs PHP for this package.</param>
+/// <param name="Domains">First entry is the primary domain.</param>
+/// <param name="PhpVersion">e.g. "8.3"; null serves static files only.</param>
+public sealed record WebSiteApply(string SiteId, string SystemUser, string[] Domains, string? PhpVersion, bool Enabled, bool Tls, bool ForceHttps);
+
+public sealed record WebSiteDelete(string SiteId, string SystemUser, string PrimaryDomain, bool RemoveFiles);
+
+public sealed record WebSslIssue(string SiteId, string SystemUser, string[] Domains, string? PhpVersion, bool ForceHttps);
+
+public sealed record DbMySqlCreate(string Database, string User, string Password);
+public sealed record DbMySqlDelete(string Database, string User);
+public sealed record DbMySqlPassword(string User, string Password, string Database);
+
+public sealed record DnsRecord(string Name, string Type, string Content, int Ttl = 3600, int? Priority = null);
+/// <summary>Replaces all records of the zone except SOA/NS, which the DNS provider manages.</summary>
+public sealed record DnsZoneApply(string Zone, DnsRecord[] Records);
+public sealed record DnsZoneDelete(string Zone);
+
+public sealed record FtpAccountApply(string Username, string Password, string SystemUser, string HomeSubPath);
+public sealed record FtpAccountDelete(string Username);
+
+public static class PayloadJson
+{
+    public static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
+    public static string Serialize<T>(T payload) => JsonSerializer.Serialize(payload, Options);
+    public static T Deserialize<T>(JsonElement e) => e.Deserialize<T>(Options) ?? throw new ArgumentException("Empty payload");
+}

@@ -75,6 +75,7 @@ public class AgentGatewayService(
         s.OsDescription = hello.OsDescription;
         s.AgentVersion = hello.AgentVersion;
         s.Capabilities = string.Join(',', hello.Capabilities);
+        s.IpAddresses = string.Join(',', hello.IpAddresses);
         s.Status = ServerStatus.Online;
         s.LastSeenAt = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(ct);
@@ -117,13 +118,15 @@ public class AgentGatewayService(
         while (!ct.IsCancellationRequested)
         {
             List<Job> jobs;
-            using (var scope = scopes.CreateScope())
-                jobs = await scope.ServiceProvider.GetRequiredService<JobService>().ClaimPendingAsync(session.ServerId, 16, ct);
+            JobService service;
+            using var scope = scopes.CreateScope();
+            service = scope.ServiceProvider.GetRequiredService<JobService>();
+            jobs = await service.ClaimPendingAsync(session.ServerId, 16, ct);
 
             foreach (var job in jobs)
                 await responses.WriteAsync(new PanelMessage
                 {
-                    Job = new JobRequest { JobId = job.Id.ToString(), Type = job.Type, PayloadJson = job.PayloadJson, Attempt = job.Attempts }
+                    Job = new JobRequest { JobId = job.Id.ToString(), Type = job.Type, PayloadJson = service.PayloadForAgent(job), Attempt = job.Attempts }
                 }, ct);
 
             if (jobs.Count == 0) await session.WaitAsync(DispatchPoll, ct);

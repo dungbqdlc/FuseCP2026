@@ -30,7 +30,8 @@ message AgentHello {
   string hostname = 2;
   string os = 3;              // "linux" | "windows"
   string os_description = 4;
-  repeated string capabilities = 5; // job types this agent can run, e.g. "system.info"
+  repeated string capabilities = 5; // job types this agent can run, e.g. "system.info", plus extras like "php:8.3"
+  repeated string ip_addresses = 6;  // non-loopback addresses, used for default DNS records
 }
 
 message Heartbeat {

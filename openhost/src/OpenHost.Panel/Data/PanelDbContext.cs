@@ -54,6 +54,7 @@ public class PanelDbContext(DbContextOptions<PanelDbContext> options) : DbContex
             e.Property(x => x.ItemType).HasMaxLength(64);
             e.Property(x => x.Name).HasMaxLength(256);
             e.HasIndex(x => new { x.ItemType, x.Name }).IsUnique();
+            e.HasIndex(x => x.ParentItemId);
             e.HasOne(x => x.Package).WithMany(p => p.Items).HasForeignKey(x => x.PackageId).OnDelete(DeleteBehavior.Cascade);
         });
 

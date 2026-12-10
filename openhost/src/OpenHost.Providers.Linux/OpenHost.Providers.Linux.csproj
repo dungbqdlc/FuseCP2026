@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>OpenHost.Providers.Linux</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\OpenHost.Providers.Abstractions\OpenHost.Providers.Abstractions.csproj" />
+    <ProjectReference Include="..\OpenHost.Contracts\OpenHost.Contracts.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="OpenHost.Tests" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,292 @@
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using OpenHost.Contracts;
+using OpenHost.Contracts.Payloads;
+using OpenHost.Panel.Agents;
+using OpenHost.Panel.Data;
+
+namespace OpenHost.Panel.Domain;
+
+/// <summary>Thrown for requests the user can fix; mapped to HTTP 400/409 with this message.</summary>
+public class ProvisioningException(string field, string message, int status = 400) : Exception(message)
+{
+    public string Field { get; } = field;
+    public int Status { get; } = status;
+}
+
+public record WebsiteProps(string SiteId, string[] Domains, string? PhpVersion, bool Enabled, bool Tls, bool ForceHttps);
+public record DatabaseProps(string User);
+public record DnsZoneProps(DnsRecord[] Records);
+public record FtpProps(string Folder);
+
+/// <summary>
+/// Turns customer requests into service items + agent jobs. Each operation: validate, check quota,
+/// record the item (status Provisioning), queue the job; the job result later flips the item to Active or Failed.
+/// </summary>
+public class ProvisioningService(PanelDbContext db, QuotaService quotas, JobService jobs)
+{
+    public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    /// <summary>Linux user / app pool identity for a package: stable, short, safe in every config file.</summary>
+    public static string SystemUserFor(Guid packageId) => "oh" + packageId.ToString("N")[..12];
+    public static string SiteIdFor(Guid itemId) => itemId.ToString("N")[..16];
+
+    public static T Props<T>(ServiceItem i) => JsonSerializer.Deserialize<T>(i.PropertiesJson, Json)!;
+    private static string ToJson<T>(T v) => JsonSerializer.Serialize(v, Json);
+
+    public async Task<(Package Package, Server Server)> LoadAsync(Guid packageId, CancellationToken ct = default)
+    {
+        var pkg = await db.Packages.Include(p => p.Server).FirstOrDefaultAsync(p => p.Id == packageId, ct)
+            ?? throw new ProvisioningException("package", "Package not found.", 404);
+        if (pkg.Status != PackageStatus.Active) throw new ProvisioningException("package", "Package is not active.", 409);
+        if (pkg.Server is null) throw new ProvisioningException("package", "Package has no server. Ask your provider to assign one to the hosting plan.", 409);
+        return (pkg, pkg.Server);
+    }
+
+    private static void RequireCapability(Server s, string jobType, string what)
+    {
+        var caps = (s.Capabilities ?? "").Split(',');
+        if (!caps.Contains(jobType)) throw new ProvisioningException("server", $"Server {s.Name} does not offer {what} yet.", 409);
+    }
+
+    private async Task RequireQuotaAsync(Guid packageId, string key, int count, string what)
+    {
+        // A quota missing from the plan means the feature is not included.
+        var usage = (await quotas.GetUsageAsync(packageId)).FirstOrDefault(u => u.Key == key);
+        if (usage is null || (usage.Limit != Quotas.Unlimited && usage.Used + count > usage.Limit))
+            throw new ProvisioningException("quota", $"Your plan does not allow more {what}.", 409);
+    }
+
+    private async Task RequireFreeAsync(string itemType, string name, string what, Guid? exceptParent = null)
+    {
+        if (await db.ServiceItems.AnyAsync(i => i.ItemType == itemType && i.Name == name && (exceptParent == null || i.ParentItemId != exceptParent)))
+            throw new ProvisioningException("name", $"{what} '{name}' is already in use.", 409);
+    }
+
+    private async Task<Job> SaveWithJobAsync(Server server, string type, object payload, Guid actor, ServiceItem item, bool sensitive = false, bool deletes = false)
+    {
+        var job = jobs.Create(server.Id, type, PayloadJson.Serialize(payload), actor, item.Id, sensitive, deletes);
+        db.Jobs.Add(job);
+        await db.SaveChangesAsync();
+        jobs.Notify(server.Id);
+        return job;
+    }
+
+    // ---------------- Websites ----------------
+
+    public async Task<ServiceItem> CreateWebsiteAsync(Guid packageId, string domain, string[] aliases, string? php, Guid actor)
+    {
+        var (pkg, server) = await LoadAsync(packageId);
+        RequireCapability(server, JobTypes.WebSiteApply, "websites");
+        var domains = NormalizeDomains(domain, aliases);
+        ValidatePhp(server, php);
+        await RequireQuotaAsync(pkg.Id, Quotas.WebSites, 1, "websites");
+        await RequireQuotaAsync(pkg.Id, Quotas.WebDomains, domains.Length, "domains");
+        foreach (var d in domains) await RequireFreeAsync(Quotas.WebDomains, d, "Domain");
+
+        var site = new ServiceItem { PackageId = pkg.Id, ItemType = Quotas.WebSites, Name = domains[0], ServerId = server.Id };
+        var props = new WebsiteProps(SiteIdFor(site.Id), domains, php, true, false, false);
+        site.PropertiesJson = ToJson(props);
+        db.ServiceItems.Add(site);
+        foreach (var d in domains)
+            db.ServiceItems.Add(new ServiceItem { PackageId = pkg.Id, ItemType = Quotas.WebDomains, Name = d, ParentItemId = site.Id, ServerId = server.Id, Status = ItemStatus.Active });
+        await SaveWithJobAsync(server, JobTypes.WebSiteApply, ApplyPayload(pkg, props), actor, site);
+        return site;
+    }
+
+    public async Task<ServiceItem> UpdateWebsiteAsync(Guid packageId, Guid itemId, string[] aliases, string? php, bool enabled, bool forceHttps, Guid actor)
+    {
+        var (pkg, server) = await LoadAsync(packageId);
+        var site = await ItemAsync(packageId, itemId, Quotas.WebSites);
+        var old = Props<WebsiteProps>(site);
+        var domains = NormalizeDomains(old.Domains[0], aliases);
+        ValidatePhp(server, php);
+
+        var current = await db.ServiceItems.Where(i => i.ParentItemId == site.Id && i.ItemType == Quotas.WebDomains).ToListAsync();
+        var added = domains.Except(current.Select(c => c.Name)).ToArray();
+        if (added.Length > 0)
+        {
+            await RequireQuotaAsync(pkg.Id, Quotas.WebDomains, added.Length, "domains");
+            foreach (var d in added) await RequireFreeAsync(Quotas.WebDomains, d, "Domain");
+        }
+        db.ServiceItems.RemoveRange(current.Where(c => !domains.Contains(c.Name)));
+        foreach (var d in added)
+            db.ServiceItems.Add(new ServiceItem { PackageId = pkg.Id, ItemType = Quotas.WebDomains, Name = d, ParentItemId = site.Id, ServerId = server.Id, Status = ItemStatus.Active });
+
+        // New names are not on the certificate yet: TLS stays on, but the next "Issue SSL" covers them.
+        var props = old with { Domains = domains, PhpVersion = php, Enabled = enabled, ForceHttps = forceHttps };
+        site.PropertiesJson = ToJson(props);
+        site.Status = ItemStatus.Provisioning;
+        await SaveWithJobAsync(server, JobTypes.WebSiteApply, ApplyPayload(pkg, props), actor, site);
+        return site;
+    }
+
+    public async Task<ServiceItem> IssueSslAsync(Guid packageId, Guid itemId, bool forceHttps, Guid actor)
+    {
+        var (pkg, server) = await LoadAsync(packageId);
+        RequireCapability(server, JobTypes.WebSslIssue, "SSL certificates");
+        var site = await ItemAsync(packageId, itemId, Quotas.WebSites);
+        var props = Props<WebsiteProps>(site) with { Tls = true, ForceHttps = forceHttps, Enabled = true };
+        site.PropertiesJson = ToJson(props);
+        site.Status = ItemStatus.Provisioning;
+        await SaveWithJobAsync(server, JobTypes.WebSslIssue,
+            new WebSslIssue(props.SiteId, SystemUserFor(pkg.Id), props.Domains, props.PhpVersion, forceHttps), actor, site);
+        return site;
+    }
+
+    public async Task DeleteWebsiteAsync(Guid packageId, Guid itemId, bool removeFiles, Guid actor)
+    {
+        var (pkg, server) = await LoadAsync(packageId);
+        var site = await ItemAsync(packageId, itemId, Quotas.WebSites);
+        var props = Props<WebsiteProps>(site);
+        site.Status = ItemStatus.Deleting;
+        await SaveWithJobAsync(server, JobTypes.WebSiteDelete, new WebSiteDelete(props.SiteId, SystemUserFor(pkg.Id), props.Domains[0], removeFiles), actor, site, deletes: true);
+    }
+
+    private static WebSiteApply ApplyPayload(Package pkg, WebsiteProps p) =>
+        new(p.SiteId, SystemUserFor(pkg.Id), p.Domains, p.PhpVersion, p.Enabled, p.Tls, p.ForceHttps);
+
+    private static string[] NormalizeDomains(string primary, string[] aliases)
+    {
+        var all = new[] { primary }.Concat(aliases ?? []).Select(d => d.Trim().TrimEnd('.').ToLowerInvariant()).Where(d => d.Length > 0).Distinct().ToArray();
+        var bad = all.FirstOrDefault(d => !Names.IsDomain(d));
+        if (bad is not null) throw new ProvisioningException("domain", $"'{bad}' is not a valid domain name.");
+        if (all.Length > 50) throw new ProvisioningException("domain", "At most 50 domains per website.");
+        return all;
+    }
+
+    private static void ValidatePhp(Server server, string? php)
+    {
+        if (php is null) return;
+        if (!(server.Capabilities ?? "").Split(',').Contains($"php:{php}"))
+            throw new ProvisioningException("phpVersion", $"PHP {php} is not available on this server.");
+    }
+
+    // ---------------- Databases ----------------
+
+    public async Task<ServiceItem> CreateDatabaseAsync(Guid packageId, string suffix, string password, Guid actor)
+    {
+        var (pkg, server) = await LoadAsync(packageId);
+        RequireCapability(server, JobTypes.DbMySqlCreate, "MySQL databases");
+        var name = $"{SystemUserFor(pkg.Id)}_{suffix?.Trim().ToLowerInvariant()}";
+        if (!Names.IsDbName(name)) throw new ProvisioningException("name", "Use 1-17 lowercase letters, digits or '_'.");
+        if (!Names.IsAcceptablePassword(password)) throw new ProvisioningException("password", "Password: 10-128 printable characters, no quotes or backslash.");
+        await RequireQuotaAsync(pkg.Id, Quotas.MySqlDatabases, 1, "MySQL databases");
+        await RequireFreeAsync(Quotas.MySqlDatabases, name, "Database");
+
+        var item = new ServiceItem { PackageId = pkg.Id, ItemType = Quotas.MySqlDatabases, Name = name, ServerId = server.Id, PropertiesJson = ToJson(new DatabaseProps(name)) };
+        db.ServiceItems.Add(item);
+        await SaveWithJobAsync(server, JobTypes.DbMySqlCreate, new DbMySqlCreate(name, name, password), actor, item, sensitive: true);
+        return item;
+    }
+
+    public async Task<ServiceItem> ChangeDatabasePasswordAsync(Guid packageId, Guid itemId, string password, Guid actor)
+    {
+        var (_, server) = await LoadAsync(packageId);
+        var item = await ItemAsync(packageId, itemId, Quotas.MySqlDatabases);
+        if (!Names.IsAcceptablePassword(password)) throw new ProvisioningException("password", "Password: 10-128 printable characters, no quotes or backslash.");
+        item.Status = ItemStatus.Provisioning;
+        await SaveWithJobAsync(server, JobTypes.DbMySqlPassword, new DbMySqlPassword(Props<DatabaseProps>(item).User, password, item.Name), actor, item, sensitive: true);
+        return item;
+    }
+
+    public async Task DeleteDatabaseAsync(Guid packageId, Guid itemId, Guid actor)
+    {
+        var (_, server) = await LoadAsync(packageId);
+        var item = await ItemAsync(packageId, itemId, Quotas.MySqlDatabases);
+        item.Status = ItemStatus.Deleting;
+        await SaveWithJobAsync(server, JobTypes.DbMySqlDelete, new DbMySqlDelete(item.Name, Props<DatabaseProps>(item).User), actor, item, deletes: true);
+    }
+
+    // ---------------- DNS ----------------
+
+    public async Task<ServiceItem> CreateZoneAsync(Guid packageId, string zone, Guid actor)
+    {
+        var (pkg, server) = await LoadAsync(packageId);
+        RequireCapability(server, JobTypes.DnsZoneApply, "DNS");
+        zone = zone.Trim().TrimEnd('.').ToLowerInvariant();
+        if (!Names.IsDomain(zone)) throw new ProvisioningException("zone", $"'{zone}' is not a valid domain name.");
+        await RequireQuotaAsync(pkg.Id, Quotas.DnsZones, 1, "DNS zones");
+        await RequireFreeAsync(Quotas.DnsZones, zone, "Zone");
+
+        var records = DefaultRecords(server);
+        var item = new ServiceItem { PackageId = pkg.Id, ItemType = Quotas.DnsZones, Name = zone, ServerId = server.Id, PropertiesJson = ToJson(new DnsZoneProps(records)) };
+        db.ServiceItems.Add(item);
+        await SaveWithJobAsync(server, JobTypes.DnsZoneApply, new DnsZoneApply(zone, records), actor, item);
+        return item;
+    }
+
+    public async Task<ServiceItem> UpdateZoneAsync(Guid packageId, Guid itemId, DnsRecord[] records, Guid actor)
+    {
+        var (_, server) = await LoadAsync(packageId);
+        var item = await ItemAsync(packageId, itemId, Quotas.DnsZones);
+        if (records.Length > 500) throw new ProvisioningException("records", "At most 500 records per zone.");
+        var allowed = new HashSet<string> { "A", "AAAA", "CNAME", "MX", "TXT", "SRV", "CAA", "NS" };
+        var bad = records.FirstOrDefault(r => !allowed.Contains(r.Type.ToUpperInvariant()) || string.IsNullOrWhiteSpace(r.Content) || r.Ttl is < 60 or > 604800);
+        if (bad is not null) throw new ProvisioningException("records", $"Record '{bad.Name} {bad.Type}' is not valid (types: {string.Join(", ", allowed)}; TTL 60-604800).");
+        records = records.Select(r => r with { Type = r.Type.ToUpperInvariant(), Name = string.IsNullOrWhiteSpace(r.Name) ? "@" : r.Name.Trim() }).ToArray();
+        item.PropertiesJson = ToJson(new DnsZoneProps(records));
+        item.Status = ItemStatus.Provisioning;
+        await SaveWithJobAsync(server, JobTypes.DnsZoneApply, new DnsZoneApply(item.Name, records), actor, item);
+        return item;
+    }
+
+    public async Task DeleteZoneAsync(Guid packageId, Guid itemId, Guid actor)
+    {
+        var (_, server) = await LoadAsync(packageId);
+        var item = await ItemAsync(packageId, itemId, Quotas.DnsZones);
+        item.Status = ItemStatus.Deleting;
+        await SaveWithJobAsync(server, JobTypes.DnsZoneDelete, new DnsZoneDelete(item.Name), actor, item, deletes: true);
+    }
+
+    /// <summary>Points the apex and www at the hosting server, like SolidCP's default DNS template.</summary>
+    public static DnsRecord[] DefaultRecords(Server s)
+    {
+        var ips = (s.IpAddresses ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries);
+        var v4 = ips.FirstOrDefault(i => System.Net.IPAddress.TryParse(i, out var a) && a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork);
+        if (v4 is null) return [];
+        return [new DnsRecord("@", "A", v4), new DnsRecord("www", "CNAME", "@")];
+    }
+
+    // ---------------- FTP ----------------
+
+    public async Task<ServiceItem> CreateFtpAsync(Guid packageId, string suffix, string password, string folder, Guid actor)
+    {
+        var (pkg, server) = await LoadAsync(packageId);
+        RequireCapability(server, JobTypes.FtpAccountApply, "FTP");
+        var user = $"{SystemUserFor(pkg.Id)}_{suffix?.Trim().ToLowerInvariant()}";
+        if (!Names.IsFtpUser(user)) throw new ProvisioningException("name", "Use 1-17 lowercase letters, digits, '.', '_' or '-'.");
+        if (!Names.IsAcceptablePassword(password)) throw new ProvisioningException("password", "Password: 10-128 printable characters, no quotes or backslash.");
+        folder = (folder ?? "").Trim().Trim('/');
+        if (folder != "" && !Names.IsSafeSubPath(folder)) throw new ProvisioningException("folder", "Folder must be a relative path inside your hosting space.");
+        await RequireQuotaAsync(pkg.Id, Quotas.FtpAccounts, 1, "FTP accounts");
+        await RequireFreeAsync(Quotas.FtpAccounts, user, "FTP account");
+
+        var item = new ServiceItem { PackageId = pkg.Id, ItemType = Quotas.FtpAccounts, Name = user, ServerId = server.Id, PropertiesJson = ToJson(new FtpProps(folder)) };
+        db.ServiceItems.Add(item);
+        await SaveWithJobAsync(server, JobTypes.FtpAccountApply, new FtpAccountApply(user, password, SystemUserFor(pkg.Id), folder), actor, item, sensitive: true);
+        return item;
+    }
+
+    public async Task<ServiceItem> ChangeFtpPasswordAsync(Guid packageId, Guid itemId, string password, Guid actor)
+    {
+        var (pkg, server) = await LoadAsync(packageId);
+        var item = await ItemAsync(packageId, itemId, Quotas.FtpAccounts);
+        if (!Names.IsAcceptablePassword(password)) throw new ProvisioningException("password", "Password: 10-128 printable characters, no quotes or backslash.");
+        item.Status = ItemStatus.Provisioning;
+        await SaveWithJobAsync(server, JobTypes.FtpAccountApply, new FtpAccountApply(item.Name, password, SystemUserFor(pkg.Id), Props<FtpProps>(item).Folder), actor, item, sensitive: true);
+        return item;
+    }
+
+    public async Task DeleteFtpAsync(Guid packageId, Guid itemId, Guid actor)
+    {
+        var (_, server) = await LoadAsync(packageId);
+        var item = await ItemAsync(packageId, itemId, Quotas.FtpAccounts);
+        item.Status = ItemStatus.Deleting;
+        await SaveWithJobAsync(server, JobTypes.FtpAccountDelete, new FtpAccountDelete(item.Name), actor, item, deletes: true);
+    }
+
+    private async Task<ServiceItem> ItemAsync(Guid packageId, Guid itemId, string type) =>
+        await db.ServiceItems.FirstOrDefaultAsync(i => i.Id == itemId && i.PackageId == packageId && i.ItemType == type)
+        ?? throw new ProvisioningException("item", "Not found.", 404);
+}
