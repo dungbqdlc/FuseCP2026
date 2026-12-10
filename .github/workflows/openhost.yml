@@ -88,15 +88,18 @@ jobs:
           PEBBLE_WFE_NONCEREJECT: '0'
         run: |
           # Started in this step: processes a step leaves behind are stopped when it ends.
-          Start-Process "$env:PEBBLE_BIN\pebble-challtestsrv.exe" -ArgumentList '-defaultIPv4 127.0.0.1 -defaultIPv6 "" -http01 "" -https01 "" -tlsalpn01 "" -dns01 127.0.0.1:8053 -management 127.0.0.1:8055' -RedirectStandardOutput "$env:RUNNER_TEMP\cts.log" -RedirectStandardError "$env:RUNNER_TEMP\cts.err"
+          Start-Process "$env:PEBBLE_BIN\pebble-challtestsrv.exe" -ArgumentList '-defaultIPv4 127.0.0.1 -defaultIPv6 "" -http01 "" -https01 "" -tlsalpn01 "" -doh "" -dns01 127.0.0.1:8053 -management 127.0.0.1:8055' -RedirectStandardOutput "$env:RUNNER_TEMP\cts.log" -RedirectStandardError "$env:RUNNER_TEMP\cts.err"
           Start-Process "$env:PEBBLE_BIN\pebble.exe" -ArgumentList "-config $env:RUNNER_TEMP\pebble.json -dnsserver 127.0.0.1:8053" -RedirectStandardOutput "$env:RUNNER_TEMP\pebble.log" -RedirectStandardError "$env:RUNNER_TEMP\pebble.err"
           Start-Sleep 3
+          foreach ($p in 'pebble', 'pebble-challtestsrv') {
+            if (-not (Get-Process $p -ErrorAction SilentlyContinue)) { Get-Content "$env:RUNNER_TEMP\*.log", "$env:RUNNER_TEMP\*.err"; throw "$p is not running" }
+          }
           dotnet test -c Release --no-build --filter "FullyQualifiedName~WindowsIntegrationTests" --logger "console;verbosity=normal"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Pebble logs
         if: always()
         shell: pwsh
-        run: Get-Content "$env:RUNNER_TEMP\pebble.log", "$env:RUNNER_TEMP\pebble.err", "$env:RUNNER_TEMP\cts.log" -ErrorAction SilentlyContinue | Select-Object -Last 80
+        run: Get-Content "$env:RUNNER_TEMP\pebble.log", "$env:RUNNER_TEMP\pebble.err", "$env:RUNNER_TEMP\cts.log", "$env:RUNNER_TEMP\cts.err" -ErrorAction SilentlyContinue | Select-Object -Last 80
 
   web:
     runs-on: ubuntu-latest
