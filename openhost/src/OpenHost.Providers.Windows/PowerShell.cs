@@ -11,5 +11,10 @@ internal static class PowerShell
     /// names; secrets go through <paramref name="stdin"/> and are read with [Console]::In.ReadLine().
     /// </summary>
     public static Task<CommandResult> RunAsync(ICommandRunner run, WinOsSettings os, string script, CancellationToken ct, string? stdin = null) =>
-        run.RunCheckedAsync(os.PowerShell, [.. os.PowerShellArgs, "-Command", "$ErrorActionPreference = 'Stop'; " + script], stdin ?? "", ct);
+        run.RunCheckedAsync(os.PowerShell, [.. os.PowerShellArgs, "-Command", Prelude + script], stdin ?? "", ct);
+
+    // Use the machine module path: when the agent is started from PowerShell 7, Windows PowerShell inherits
+    // pwsh's PSModulePath and fails to load its own modules (ConvertTo-SecureString, New-LocalUser).
+    private const string Prelude =
+        "$ErrorActionPreference = 'Stop'; $env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine'); ";
 }
