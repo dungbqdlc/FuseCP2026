@@ -13,7 +13,7 @@ public sealed class PureFtpdServer(PureFtpdSettings settings, IOsManager os, ICo
         Names.Require(Names.IsFtpUser(username), "FTP user");
         Names.Require(Names.IsAcceptablePassword(password), "password");
         var home = os.HomeOf(systemUser);
-        var full = Path.GetFullPath(homePath);
+        var full = PosixPath.Normalize(homePath);
         if (full != home && !full.StartsWith(home + "/", StringComparison.Ordinal)) throw new ArgumentException("FTP home must be inside the account's home.");
         await os.EnsureSystemUserAsync(systemUser, ct);
         if (full != home) await os.EnsureDirectoryAsync(full, systemUser, ct);

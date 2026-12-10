@@ -16,12 +16,12 @@ public sealed class NginxWebServer(NginxSettings settings, OsSettings os, IComma
     {
         Names.Require(Names.IsSystemUser(systemUser), "system user");
         Names.Require(Names.IsDomain(primaryDomain), "domain");
-        return Path.Combine(os.HostingRoot, systemUser, primaryDomain, "public_html");
+        return PosixPath.Combine(os.HostingRoot, systemUser, primaryDomain, "public_html");
     }
 
-    internal string ConfPath(string siteId) => Path.Combine(settings.ConfDir, $"openhost-{siteId}.conf");
-    internal string PoolPath(string siteId, string v) => Path.Combine(settings.PhpPoolDir.Replace("{v}", v), $"openhost-{siteId}.conf");
-    internal string SocketPath(string siteId) => Path.Combine(settings.PhpSocketDir, $"openhost-{siteId}.sock");
+    internal string ConfPath(string siteId) => PosixPath.Combine(settings.ConfDir, $"openhost-{siteId}.conf");
+    internal string PoolPath(string siteId, string v) => PosixPath.Combine(settings.PhpPoolDir.Replace("{v}", v), $"openhost-{siteId}.conf");
+    internal string SocketPath(string siteId) => PosixPath.Combine(settings.PhpSocketDir, $"openhost-{siteId}.sock");
 
     public async Task ApplySiteAsync(WebSiteSpec site, CancellationToken ct)
     {
@@ -111,7 +111,7 @@ public sealed class NginxWebServer(NginxSettings settings, OsSettings os, IComma
         pm.max_children = 10
         pm.process_idle_timeout = 30s
         pm.max_requests = 500
-        php_admin_value[open_basedir] = {Path.GetDirectoryName(s.DocumentRoot)}/:/tmp/
+        php_admin_value[open_basedir] = {PosixPath.Directory(s.DocumentRoot)}/:/tmp/
         php_admin_value[upload_tmp_dir] = /tmp
         php_admin_value[disable_functions] = exec,passthru,shell_exec,system,proc_open,popen
         php_admin_flag[expose_php] = off

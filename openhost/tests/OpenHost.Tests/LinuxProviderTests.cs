@@ -159,3 +159,14 @@ public class LinuxProviderTests : IDisposable
     [InlineData("/etc", false)]
     public void Sub_paths(string p, bool ok) => Assert.Equal(ok, Names.IsSafeSubPath(p));
 }
+
+public class PosixPathTests
+{
+    [Fact]
+    public void Posix_paths_ignore_host_os()
+    {
+        Assert.Equal("/var/www/a/b", OpenHost.Providers.Linux.PosixPath.Combine("/var/www", "a", "b"));
+        Assert.Equal("/var/www/b", OpenHost.Providers.Linux.PosixPath.Normalize("/var/www/a/../b/."));
+        Assert.Equal("/var/www", OpenHost.Providers.Linux.PosixPath.Directory("/var/www/a"));
+    }
+}

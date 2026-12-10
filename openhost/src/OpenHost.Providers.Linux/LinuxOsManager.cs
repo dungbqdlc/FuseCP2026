@@ -9,7 +9,7 @@ public sealed class LinuxOsManager(OsSettings settings, ICommandRunner run) : IO
     public string HomeOf(string systemUser)
     {
         Names.Require(Names.IsSystemUser(systemUser), "system user");
-        return Path.Combine(settings.HostingRoot, systemUser);
+        return PosixPath.Combine(settings.HostingRoot, systemUser);
     }
 
     public async Task EnsureSystemUserAsync(string systemUser, CancellationToken ct)
@@ -34,18 +34,18 @@ public sealed class LinuxOsManager(OsSettings settings, ICommandRunner run) : IO
     public async Task EnsureDirectoryAsync(string path, string systemUser, CancellationToken ct)
     {
         var home = HomeOf(systemUser);
-        var full = Path.GetFullPath(path);
+        var full = PosixPath.Normalize(path);
         if (!full.StartsWith(home + "/", StringComparison.Ordinal)) throw new ArgumentException("Path must be inside the account's home.");
         if (Directory.Exists(full)) return;
         Directory.CreateDirectory(full);
         // chown every directory created below the home, not only the leaf.
-        for (var d = full; d.Length > home.Length; d = Path.GetDirectoryName(d)!)
+        for (var d = full; d.Length > home.Length; d = PosixPath.Directory(d)!)
             await run.RunCheckedAsync("chown", [$"{systemUser}:{settings.WebServerGroup}", d], ct: ct);
     }
 
     public async Task WriteOwnedFileAsync(string path, string content, string systemUser, CancellationToken ct)
     {
-        var full = Path.GetFullPath(path);
+        var full = PosixPath.Normalize(path);
         if (!full.StartsWith(HomeOf(systemUser) + "/", StringComparison.Ordinal)) throw new ArgumentException("Path must be inside the account's home.");
         await File.WriteAllTextAsync(full, content, ct);
         await run.RunCheckedAsync("chown", [$"{systemUser}:{settings.WebServerGroup}", full], ct: ct);

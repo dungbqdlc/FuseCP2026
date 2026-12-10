@@ -9,9 +9,9 @@ public sealed class CertbotCertificateManager(CertbotSettings settings, ICommand
 
     public IssuedCertificate? Find(string siteId, string primaryDomain)
     {
-        var dir = Path.Combine(settings.LiveDir, CertName(siteId));
-        var cert = Path.Combine(dir, "fullchain.pem");
-        var key = Path.Combine(dir, "privkey.pem");
+        var dir = PosixPath.Combine(settings.LiveDir, CertName(siteId));
+        var cert = PosixPath.Combine(dir, "fullchain.pem");
+        var key = PosixPath.Combine(dir, "privkey.pem");
         return File.Exists(cert) && File.Exists(key) ? new IssuedCertificate(cert, key, null) : null;
     }
 
