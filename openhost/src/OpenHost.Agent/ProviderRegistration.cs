@@ -3,70 +3,117 @@ using OpenHost.Agent.Handlers;
 using OpenHost.Contracts;
 using OpenHost.Providers;
 using OpenHost.Providers.Linux;
+using OpenHost.Providers.Windows;
 
 namespace OpenHost.Agent;
 
-/// <summary>Wires the providers enabled in providers.json into job handlers.</summary>
+/// <summary>
+/// Wires the providers enabled in providers.json into job handlers. The file's shape depends on the OS:
+/// Linux has nginx/certbot/mariaDb/pureFtpd, Windows has iis/msSql/iisFtp; both may enable powerDns,
+/// which is reached over HTTP and works from either.
+/// </summary>
 public static class ProviderRegistration
 {
     public const string FileName = "providers.json";
 
-    public static LinuxSettings LoadLinuxSettings(string dataDir)
+    private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
+    {
+        ReadCommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true,
+    };
+
+    private static string Read(string dataDir)
     {
         var path = Path.Combine(dataDir, FileName);
-        return File.Exists(path)
-            ? JsonSerializer.Deserialize<LinuxSettings>(File.ReadAllText(path), new JsonSerializerOptions(JsonSerializerDefaults.Web) { ReadCommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true }) ?? new()
-            : new LinuxSettings();
+        return File.Exists(path) ? File.ReadAllText(path) : "{}";
+    }
+
+    public static LinuxSettings LoadLinuxSettings(string dataDir) => JsonSerializer.Deserialize<LinuxSettings>(Read(dataDir), Options) ?? new();
+    public static WindowsSettings LoadWindowsSettings(string dataDir) => JsonSerializer.Deserialize<WindowsSettings>(Read(dataDir), Options) ?? new();
+
+    /// <summary>The powerDns section, whichever OS the file was written for.</summary>
+    public static PowerDnsSettings LoadPowerDns(string dataDir)
+    {
+        using var doc = JsonDocument.Parse(Read(dataDir), new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+        return doc.RootElement.TryGetProperty("powerDns", out var p) ? p.Deserialize<PowerDnsSettings>(Options) ?? new() : new();
     }
 
     /// <summary>Extra capability strings (beyond job types) that tell the panel what a server offers, e.g. "php:8.3".</summary>
-    public static IEnumerable<string> ExtraCapabilities(LinuxSettings s) =>
-        s.Nginx.Enabled ? s.Nginx.PhpVersions.Select(v => $"php:{v}") : [];
-
-    private static void AddDatabaseHandlers(IServiceCollection services, string create, string delete, string password, Func<IServiceProvider, IDatabaseServer>? engine = null)
+    public static IEnumerable<string> ExtraCapabilities(string dataDir)
     {
-        engine ??= sp => sp.GetRequiredService<IDatabaseServer>();
-        services.AddSingleton<IJobHandler>(sp => new DbCreateHandler(engine(sp), create));
-        services.AddSingleton<IJobHandler>(sp => new DbDeleteHandler(engine(sp), delete));
-        services.AddSingleton<IJobHandler>(sp => new DbPasswordHandler(engine(sp), password));
+        if (OperatingSystem.IsLinux())
+        {
+            var s = LoadLinuxSettings(dataDir);
+            return s.Nginx.Enabled ? s.Nginx.PhpVersions.Select(v => $"php:{v}") : [];
+        }
+        if (OperatingSystem.IsWindows())
+        {
+            var s = LoadWindowsSettings(dataDir);
+            return s.Iis.Enabled ? s.Iis.PhpVersions.Keys.Select(v => $"php:{v}") : [];
+        }
+        return [];
+    }
+
+    private static void AddDatabaseHandlers(IServiceCollection services, IDatabaseServer engine, string create, string delete, string password)
+    {
+        services.AddSingleton<IJobHandler>(new DbCreateHandler(engine, create));
+        services.AddSingleton<IJobHandler>(new DbDeleteHandler(engine, delete));
+        services.AddSingleton<IJobHandler>(new DbPasswordHandler(engine, password));
     }
 
     public static void AddProviders(IServiceCollection services, string dataDir)
     {
-        services.AddSingleton<ICommandRunner, ProcessCommandRunner>();
-        if (!OperatingSystem.IsLinux()) return; // Windows providers arrive in phase 2.
+        var runner = new ProcessCommandRunner();
+        services.AddSingleton<ICommandRunner>(runner);
+        if (OperatingSystem.IsLinux()) AddLinux(services, LoadLinuxSettings(dataDir), runner);
+        else if (OperatingSystem.IsWindows()) AddWindows(services, LoadWindowsSettings(dataDir), runner);
 
-        var s = LoadLinuxSettings(dataDir);
-        services.AddSingleton(s);
-        services.AddSingleton<IOsManager>(sp => new LinuxOsManager(s.Os, sp.GetRequiredService<ICommandRunner>()));
+        var dns = LoadPowerDns(dataDir);
+        if (dns.Enabled)
+        {
+            var server = new PowerDnsServer(dns);
+            services.AddSingleton<IJobHandler>(new DnsApplyHandler(server));
+            services.AddSingleton<IJobHandler>(new DnsDeleteHandler(server));
+        }
+    }
 
+    internal static void AddLinux(IServiceCollection services, LinuxSettings s, ICommandRunner run)
+    {
+        var os = new LinuxOsManager(s.Os, run);
         if (s.Nginx.Enabled)
         {
-            services.AddSingleton<IWebServer>(sp => new NginxWebServer(s.Nginx, s.Os, sp.GetRequiredService<ICommandRunner>()));
-            services.AddSingleton<IJobHandler>(sp => new WebSiteApplyHandler(sp.GetRequiredService<IOsManager>(), sp.GetRequiredService<IWebServer>(), sp.GetService<ICertificateManager>()));
-            services.AddSingleton<IJobHandler, WebSiteDeleteHandler>();
-        }
-        if (s.Nginx.Enabled && s.Certbot.Enabled)
-        {
-            services.AddSingleton<ICertificateManager>(sp => new CertbotCertificateManager(s.Certbot, sp.GetRequiredService<ICommandRunner>()));
-            services.AddSingleton<IJobHandler, SslIssueHandler>();
+            var web = new NginxWebServer(s.Nginx, s.Os, run);
+            var certs = s.Certbot.Enabled ? new CertbotCertificateManager(s.Certbot, run) : null;
+            services.AddSingleton<IJobHandler>(new WebSiteApplyHandler(os, web, certs));
+            services.AddSingleton<IJobHandler>(new WebSiteDeleteHandler(os, web));
+            if (certs is not null) services.AddSingleton<IJobHandler>(new SslIssueHandler(os, web, certs));
         }
         if (s.MariaDb.Enabled)
-        {
-            services.AddSingleton<IDatabaseServer>(sp => new MariaDbServer(s.MariaDb, sp.GetRequiredService<ICommandRunner>()));
-            AddDatabaseHandlers(services, JobTypes.DbMySqlCreate, JobTypes.DbMySqlDelete, JobTypes.DbMySqlPassword);
-        }
-        if (s.PowerDns.Enabled)
-        {
-            services.AddSingleton<IDnsServer>(_ => new PowerDnsServer(s.PowerDns));
-            services.AddSingleton<IJobHandler, DnsApplyHandler>();
-            services.AddSingleton<IJobHandler, DnsDeleteHandler>();
-        }
+            AddDatabaseHandlers(services, new MariaDbServer(s.MariaDb, run), JobTypes.DbMySqlCreate, JobTypes.DbMySqlDelete, JobTypes.DbMySqlPassword);
         if (s.PureFtpd.Enabled)
         {
-            services.AddSingleton<IFtpServer>(sp => new PureFtpdServer(s.PureFtpd, sp.GetRequiredService<IOsManager>(), sp.GetRequiredService<ICommandRunner>()));
-            services.AddSingleton<IJobHandler, FtpApplyHandler>();
-            services.AddSingleton<IJobHandler, FtpDeleteHandler>();
+            var ftp = new PureFtpdServer(s.PureFtpd, os, run);
+            services.AddSingleton<IJobHandler>(new FtpApplyHandler(os, ftp));
+            services.AddSingleton<IJobHandler>(new FtpDeleteHandler(ftp));
+        }
+    }
+
+    internal static void AddWindows(IServiceCollection services, WindowsSettings s, ICommandRunner run)
+    {
+        var os = new WindowsOsManager(s.Os, run);
+        if (s.Iis.Enabled)
+        {
+            // No ACME client on Windows yet: SSL issuing is not offered, so the panel hides the SSL button.
+            var web = new IisWebServer(s.Iis, os, run);
+            services.AddSingleton<IJobHandler>(new WebSiteApplyHandler(os, web));
+            services.AddSingleton<IJobHandler>(new WebSiteDeleteHandler(os, web));
+        }
+        if (s.MsSql.Enabled)
+            AddDatabaseHandlers(services, new MsSqlServer(s.MsSql, run), JobTypes.DbMsSqlCreate, JobTypes.DbMsSqlDelete, JobTypes.DbMsSqlPassword);
+        if (s.IisFtp.Enabled)
+        {
+            var ftp = new IisFtpServer(s.IisFtp, s.Iis, os, s.Os, run);
+            services.AddSingleton<IJobHandler>(new FtpApplyHandler(os, ftp));
+            services.AddSingleton<IJobHandler>(new FtpDeleteHandler(ftp));
         }
     }
 }

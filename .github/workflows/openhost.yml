@@ -24,6 +24,35 @@ jobs:
       - run: dotnet build -c Release
       - run: dotnet test -c Release --no-build
 
+  # Runs the Windows providers against real IIS, IIS FTP and (when the image has it) SQL Server LocalDB.
+  windows-integration:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: openhost
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Install IIS and FTP
+        shell: pwsh
+        run: |
+          Install-WindowsFeature Web-Server, Web-Ftp-Server, Web-Ftp-Service | Format-Table -AutoSize
+          Start-Service ftpsvc
+      - name: Find SQL Server LocalDB
+        shell: pwsh
+        run: |
+          if ((Get-Command sqllocaldb -ErrorAction SilentlyContinue) -and (Get-Command sqlcmd -ErrorAction SilentlyContinue)) {
+            sqllocaldb start MSSQLLocalDB
+            "OPENHOST_MSSQL_SERVER=(localdb)\MSSQLLocalDB" >> $env:GITHUB_ENV
+          } else { Write-Host "No LocalDB/sqlcmd on this image; the SQL Server test will be skipped." }
+      - run: dotnet build -c Release
+      - name: Windows integration tests
+        env:
+          OPENHOST_WINDOWS_INTEGRATION: '1'
+        run: dotnet test -c Release --no-build --filter "FullyQualifiedName~WindowsIntegrationTests" --logger "console;verbosity=normal"
+
   web:
     runs-on: ubuntu-latest
     defaults:

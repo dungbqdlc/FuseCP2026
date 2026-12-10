@@ -6,8 +6,12 @@ This folder is independent of the FuseCP code in the rest of the repository.
 
 Design proposal (Vietnamese): https://claude.ai/artifact/SL6VWMXY5GTNawTGbKk691
 
-Status: **Phase 0 (foundation)**. Phase 1 adds Linux providers (Nginx + PHP-FPM, MariaDB, PowerDNS,
-Pure-FTPd, Let's Encrypt); phase 2 adds Windows providers (IIS, SQL Server, IIS FTP).
+Status:
+- Phase 0 (foundation) and phase 1 (Linux: Nginx + PHP-FPM, MariaDB, PowerDNS, Pure-FTPd, Let's Encrypt) are done
+  and verified on Ubuntu 24.04.
+- Per-server service roles are done: a plan can put web, MySQL, SQL Server and DNS on different servers.
+- Phase 2 Windows providers (IIS, SQL Server, IIS FTP) are written and unit-tested, but not yet run on a real
+  Windows Server. Let's Encrypt on Windows is not done yet.
 
 ## Layout
 
@@ -16,6 +20,8 @@ Pure-FTPd, Let's Encrypt); phase 2 adds Windows providers (IIS, SQL Server, IIS 
 | `src/OpenHost.Panel` | ASP.NET Core (.NET 10) panel: REST API, auth, reseller tree, plans/quotas, job queue, gRPC gateway for agents |
 | `src/OpenHost.Agent` | Agent for managed servers; one codebase, runs as a systemd service or a Windows service |
 | `src/OpenHost.Contracts` | gRPC protocol between panel and agent (`Protos/agent.proto`) |
+| `src/OpenHost.Providers.Linux` | Nginx + PHP-FPM, MariaDB, PowerDNS (HTTP API), Pure-FTPd, certbot |
+| `src/OpenHost.Providers.Windows` | IIS (appcmd), SQL Server (sqlcmd), IIS FTP |
 | `src/OpenHost.Providers.Abstractions` | Platform-neutral service interfaces (`IWebServer`, `IDatabaseServer`, `IDnsServer`...) and `IJobHandler` |
 | `web/` | React + TypeScript admin UI (Vite); `npm run build` writes into the panel's `wwwroot` |
 | `tests/OpenHost.Tests` | API and end-to-end agent tests against an in-memory panel |
@@ -62,3 +68,43 @@ Manual use: `openhost-agent enroll --panel <url> --token <token>`, then `openhos
 
 Agents connect to the panel's HTTPS endpoint directly. If you put a reverse proxy in front of the panel,
 it must pass TLS through for gRPC (client certificates are checked by Kestrel).
+
+## Services on a server (`providers.json`)
+
+The agent turns on only the services listed in `providers.json` in its data directory
+(`/var/lib/openhost-agent` on Linux, `C:\ProgramData\OpenHost\Agent` on Windows). It reports them to the panel,
+which shows them as the server's roles (web, mysql, mssql, dns).
+
+Linux web + database server:
+
+```json
+{
+  "nginx": { "enabled": true, "phpVersions": ["8.3"] },
+  "certbot": { "enabled": true, "email": "admin@example.vn" },
+  "mariaDb": { "enabled": true },
+  "pureFtpd": { "enabled": true }
+}
+```
+
+Dedicated MariaDB server: `{ "mariaDb": { "enabled": true } }`. MariaDB must listen on the network
+(`bind-address = 0.0.0.0`). Database users are created only for the web server's IP addresses.
+
+Windows web + SQL Server:
+
+```json
+{
+  "iis": { "enabled": true, "phpVersions": { "8.3": "C:\\PHP\\8.3\\php-cgi.exe" } },
+  "msSql": { "enabled": true, "server": ".\\SQLEXPRESS" },
+  "iisFtp": { "enabled": true }
+}
+```
+
+Windows needs these first: IIS with the CGI feature for PHP, the FTP Server role service, and `sqlcmd`.
+The agent service account must be sysadmin on SQL Server. FTP names are limited to 20 characters there,
+because they are local Windows accounts.
+
+DNS (either OS, PowerDNS reached over its HTTP API):
+
+```json
+{ "powerDns": { "enabled": true, "apiUrl": "http://127.0.0.1:8081", "apiKey": "...", "nameservers": ["ns1.example.vn.", "ns2.example.vn."] } }
+```

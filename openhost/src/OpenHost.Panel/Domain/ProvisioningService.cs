@@ -325,6 +325,9 @@ public class ProvisioningService(PanelDbContext db, QuotaService quotas, JobServ
         RequireCapability(server, JobTypes.FtpAccountApply, "FTP");
         var user = $"{SystemUserFor(pkg.Id)}_{suffix?.Trim().ToLowerInvariant()}";
         if (!Names.IsFtpUser(user)) throw new ProvisioningException("name", "Use 1-17 lowercase letters, digits, '.', '_' or '-'.");
+        // FTP accounts are local Windows users there, and those names stop at 20 characters.
+        if (server.Os == AgentOs.Windows && user.Length > 20)
+            throw new ProvisioningException("name", $"On Windows servers the FTP name part can be at most {20 - SystemUserFor(pkg.Id).Length - 1} characters.");
         if (!Names.IsAcceptablePassword(password)) throw new ProvisioningException("password", "Password: 10-128 printable characters, no quotes or backslash.");
         folder = (folder ?? "").Trim().Trim('/');
         if (folder != "" && !Names.IsSafeSubPath(folder)) throw new ProvisioningException("folder", "Folder must be a relative path inside your hosting space.");

@@ -18,6 +18,7 @@
     <ProjectReference Include="..\OpenHost.Contracts\OpenHost.Contracts.csproj" />
     <ProjectReference Include="..\OpenHost.Providers.Abstractions\OpenHost.Providers.Abstractions.csproj" />
     <ProjectReference Include="..\OpenHost.Providers.Linux\OpenHost.Providers.Linux.csproj" />
+    <ProjectReference Include="..\OpenHost.Providers.Windows\OpenHost.Providers.Windows.csproj" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="OpenHost.Tests" />

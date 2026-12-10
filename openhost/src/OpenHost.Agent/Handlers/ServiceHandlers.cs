@@ -6,7 +6,7 @@ using OpenHost.Providers;
 namespace OpenHost.Agent.Handlers;
 
 // Platform-neutral handlers: they translate job payloads into calls on the service interfaces.
-// The same handlers drive Nginx on Linux and (phase 2) IIS on Windows.
+// The same handlers drive Nginx on Linux and IIS on Windows.
 
 public sealed class WebSiteApplyHandler(IOsManager os, IWebServer web, ICertificateManager? certs = null) : IJobHandler
 {
@@ -48,7 +48,9 @@ public sealed class WebSiteDeleteHandler(IOsManager os, IWebServer web) : IJobHa
         if (p.RemoveFiles)
         {
             var siteDir = Path.GetDirectoryName(web.DocumentRootFor(p.SystemUser, p.PrimaryDomain))!;
-            if (siteDir.StartsWith(os.HomeOf(p.SystemUser) + "/", StringComparison.Ordinal) && Directory.Exists(siteDir))
+            var home = os.HomeOf(p.SystemUser);
+            var inside = siteDir.StartsWith(home + "/", StringComparison.Ordinal) || siteDir.StartsWith(home + "\\", StringComparison.OrdinalIgnoreCase);
+            if (inside && !siteDir.Contains("..") && Directory.Exists(siteDir))
                 Directory.Delete(siteDir, recursive: true);
         }
         return JobOutcome.Ok();

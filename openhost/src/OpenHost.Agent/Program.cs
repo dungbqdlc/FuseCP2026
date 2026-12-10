@@ -39,7 +39,7 @@ switch (command)
         ProviderRegistration.AddProviders(builder.Services, dataDir);
         builder.Services.AddSingleton(sp => new AgentConnection(
             sp.GetServices<IJobHandler>(), sp.GetRequiredService<ILogger<AgentConnection>>(),
-            OperatingSystem.IsLinux() ? ProviderRegistration.ExtraCapabilities(ProviderRegistration.LoadLinuxSettings(dataDir)) : []));
+            ProviderRegistration.ExtraCapabilities(dataDir)));
         builder.Services.AddHostedService<AgentWorker>();
         await builder.Build().RunAsync();
         return 0;
