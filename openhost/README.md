@@ -101,6 +101,26 @@ it must pass TLS through for gRPC (client certificates are checked by Kestrel).
 
 ## Services on a server (`providers.json`)
 
+Quickest way: let the install command set the server up for its roles (pick them in the panel's install dialog,
+or add the option yourself). It installs and configures the services, then writes `providers.json`:
+
+```bash
+# Linux (Debian/Ubuntu): web = nginx + PHP-FPM + Pure-FTPd + certbot, db = MariaDB, dns = PowerDNS (SQLite, API on 127.0.0.1)
+curl -fsSL https://PANEL/install/agent.sh | sudo bash -s -- --panel https://PANEL --token TOKEN \
+    --role web,db,dns [--php 8.3] [--email admin@example.vn] [--waf] [--ns ns1.example.vn,ns2.example.vn]
+```
+
+```powershell
+# Windows: web = IIS + CGI + IIS FTP (PHP from C:\PHP\<version>), db = existing SQL Server (SYSTEM made sysadmin)
+& ([scriptblock]::Create((iwr -useb https://PANEL/install/agent.ps1))) -Panel https://PANEL -Token TOKEN `
+    -Role web,db [-Email admin@example.vn] [-SqlServer .\SQLEXPRESS]
+```
+
+A db server without the web role makes MariaDB listen on all addresses (`--db-remote` forces it when web is on the
+same machine): allow port 3306 only from the web servers. PowerDNS listens on all addresses, or on the main IPv4 when
+systemd-resolved holds 127.0.0.53:53 (`--dns-listen` to change). An existing `providers.json` is backed up first.
+`--skip-packages` only writes the file. On other distributions, install the services and write the file by hand:
+
 The agent turns on only the services listed in `providers.json` in its data directory
 (`/var/lib/openhost-agent` on Linux, `C:\ProgramData\OpenHost\Agent` on Windows). It reports them to the panel,
 which shows them as the server's roles (web, mysql, mssql, dns).

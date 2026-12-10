@@ -58,6 +58,16 @@ jobs:
             sqllocaldb start MSSQLLocalDB
             "OPENHOST_MSSQL_SERVER=(localdb)\MSSQLLocalDB" >> $env:GITHUB_ENV
           } else { Write-Host "No LocalDB/sqlcmd on this image; the SQL Server test will be skipped." }
+      - name: Agent install script sets up the web and db roles
+        shell: pwsh
+        run: |
+          $sql = if ($env:OPENHOST_MSSQL_SERVER) { $env:OPENHOST_MSSQL_SERVER } else { 'localhost' }
+          # The comma-joined form is what users paste after scriptblock::Create.
+          & ./src/OpenHost.Panel/wwwroot/install/agent.ps1 -Role 'web,db' -ConfigureOnly -SqlServer $sql -Email 'ci@example.com'
+          $p = Get-Content "$env:ProgramData\OpenHost\Agent\providers.json" -Raw | ConvertFrom-Json
+          $p | ConvertTo-Json -Depth 5
+          if (-not $p.iis.enabled -or -not $p.iisFtp.enabled -or -not $p.msSql.enabled -or $p.letsEncrypt.email -ne 'ci@example.com') { throw 'providers.json is missing a role' }
+          if ((Get-WindowsFeature Web-CGI).InstallState -ne 'Installed') { throw 'Web-CGI was not installed' }
       - name: Install IIS URL Rewrite (for "force HTTPS")
         shell: pwsh
         continue-on-error: true

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import {
-  Alert, App, Button, Card, Col, Descriptions, Drawer, Form, Input, Modal, Popconfirm, Progress, Row, Space, Table, Tabs, Tag, Tooltip, Typography,
+  Alert, App, Button, Card, Checkbox, Col, Descriptions, Drawer, Form, Input, Modal, Popconfirm, Progress, Row, Space, Table, Tabs, Tag, Tooltip, Typography,
 } from 'antd'
 import { CloudUploadOutlined, CodeOutlined, PlusOutlined, ReloadOutlined, SearchOutlined, ThunderboltOutlined } from '@ant-design/icons'
 import { api, bytes, post, type EnrollmentToken, type Job, type Server } from '../api'
@@ -19,6 +19,8 @@ export function ServersPage() {
   const [install, setInstall] = useState<{ server: Server; token: EnrollmentToken }>()
   const [detail, setDetail] = useState<Server>()
   const [form] = Form.useForm()
+  const [roles, setRoles] = useState<string[]>([])
+  const [email, setEmail] = useState('')
 
   const load = () => api<Server[]>('/api/servers').then(setServers).finally(() => setLoading(false))
   useEffect(() => { load(); const t = setInterval(load, 10000); return () => clearInterval(t) }, [])
@@ -94,9 +96,23 @@ export function ServersPage() {
             <Typography.Paragraph type="secondary">
               Lệnh dùng một lần, hết hạn lúc {new Date(install.token.expiresAt).toLocaleString('vi-VN')}. Agent tự kết nối ra Panel, không cần mở cổng trên máy chủ.
             </Typography.Paragraph>
+            <Space direction="vertical" style={{ width: '100%', marginBottom: 8 }}>
+              <Space wrap>
+                <Typography.Text strong>Vai trò máy chủ:</Typography.Text>
+                <Checkbox.Group value={roles} onChange={v => setRoles(v as string[])} options={[
+                  { value: 'web', label: 'Web + FTP' }, { value: 'db', label: 'CSDL' }, { value: 'dns', label: 'DNS' },
+                ]} />
+              </Space>
+              {roles.includes('web') && (
+                <Input style={{ maxWidth: 360 }} placeholder="Email Let's Encrypt (tuỳ chọn)" value={email} onChange={e => setEmail(e.target.value.trim())} />
+              )}
+              <Typography.Text type="secondary">
+                Có chọn vai trò: lệnh tự cài phần mềm dịch vụ và tạo providers.json. Không chọn: chỉ cài agent, dịch vụ tự khai báo.
+              </Typography.Text>
+            </Space>
             <Tabs items={[
-              { key: 'linux', label: 'Linux', children: <InstallCmd cmd={install.token.linuxInstallCommand} note="Chạy bằng quyền root (Ubuntu, Debian, AlmaLinux...)" /> },
-              { key: 'windows', label: 'Windows', children: <InstallCmd cmd={install.token.windowsInstallCommand} note="Chạy trong PowerShell với quyền Administrator" /> },
+              { key: 'linux', label: 'Linux', children: <InstallCmd cmd={install.token.linuxInstallCommand + linuxRoleArgs(roles, email)} note="Chạy bằng quyền root. Cài dịch vụ theo vai trò: Ubuntu, Debian" /> },
+              { key: 'windows', label: 'Windows', children: <InstallCmd cmd={install.token.windowsInstallCommand + windowsRoleArgs(roles, email)} note="Chạy trong PowerShell với quyền Administrator. Vai trò CSDL cần SQL Server cài sẵn; DNS cần thêm -PdnsUrl và -PdnsKey" /> },
             ]} />
           </>
         )}
@@ -110,6 +126,21 @@ export function ServersPage() {
 const INFO_LABEL: Record<string, string> = {
   hostname: 'Hostname', os: 'Nền tảng', osDescription: 'Hệ điều hành', architecture: 'Kiến trúc', processorCount: 'Số CPU',
   dotnet: 'Runtime', agentVersion: 'Phiên bản agent', uptimeSeconds: 'Thời gian chạy',
+}
+
+// An e-mail is passed to a shell: keep only characters an address needs.
+const safeEmail = (e: string) => /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$/.test(e) ? e : ''
+
+function linuxRoleArgs(roles: string[], email: string) {
+  if (!roles.length) return ''
+  const e = roles.includes('web') ? safeEmail(email) : ''
+  return ` --role ${roles.join(',')}` + (e ? ` --email ${e}` : '')
+}
+
+function windowsRoleArgs(roles: string[], email: string) {
+  if (!roles.length) return ''
+  const e = roles.includes('web') ? safeEmail(email) : ''
+  return ` -Role ${roles.join(',')}` + (e ? ` -Email ${e}` : '')
 }
 
 function InstallCmd({ cmd, note }: { cmd: string; note: string }) {
