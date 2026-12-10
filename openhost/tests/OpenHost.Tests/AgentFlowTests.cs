@@ -93,7 +93,9 @@ public class AgentFlowTests : IClassFixture<PanelFactory>
 
         var ex = await Assert.ThrowsAsync<RpcException>(() =>
             connection.RunAsync("http://localhost", new ClientCertHandler(selfSigned, _f.Server.CreateHandler()), CancellationToken.None));
-        Assert.Equal(StatusCode.Unauthenticated, ex.StatusCode);
+        // The gateway ends the call with Unauthenticated; on a bidi stream the client may instead see the
+        // call torn down (Cancelled) if it was still writing its hello when the server finished. Both mean rejected.
+        Assert.Contains(ex.StatusCode, new[] { StatusCode.Unauthenticated, StatusCode.Cancelled });
     }
 
     [Fact]
