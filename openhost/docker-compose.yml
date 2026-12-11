@@ -1,0 +1,29 @@
+# Local trial: put a TLS certificate at tls.pfx in the paneldata volume, then
+#   PANEL_JWT_KEY=... PANEL_ADMIN_PASSWORD=... docker compose up --build
+# and open https://localhost:8443.
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: openhost
+      POSTGRES_PASSWORD: openhost
+      POSTGRES_DB: openhost
+    volumes: [pgdata:/var/lib/postgresql/data]
+
+  panel:
+    build: .
+    depends_on: [db]
+    ports: ["8443:8443"]
+    environment:
+      ConnectionStrings__Panel: Host=db;Database=openhost;Username=openhost;Password=openhost
+      ASPNETCORE_URLS: https://+:8443
+      ASPNETCORE_Kestrel__Certificates__Default__Path: /var/lib/openhost/tls.pfx
+      ASPNETCORE_Kestrel__Certificates__Default__Password: ${TLS_PFX_PASSWORD:-changeit}
+      Panel__PublicUrl: ${PANEL_PUBLIC_URL:-https://localhost:8443}
+      Panel__Jwt__Key: ${PANEL_JWT_KEY:?set PANEL_JWT_KEY to 32+ random characters}
+      Panel__Bootstrap__AdminPassword: ${PANEL_ADMIN_PASSWORD:?set PANEL_ADMIN_PASSWORD}
+    volumes: [paneldata:/var/lib/openhost]
+
+volumes:
+  pgdata:
+  paneldata:

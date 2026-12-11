@@ -1,0 +1,128 @@
+name: OpenHost
+
+on:
+  push:
+    paths: ['openhost/**', '.github/workflows/openhost.yml']
+  pull_request:
+    paths: ['openhost/**', '.github/workflows/openhost.yml']
+
+jobs:
+  dotnet:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: openhost
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Start Pebble (Let's Encrypt test CA) for the ACME test
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y -q pebble
+          mkdir -p /tmp/pebble && cd /tmp/pebble
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout key.pem -out cert.pem -days 7 -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost,IP:127.0.0.1"
+          echo '{"pebble":{"listenAddress":"127.0.0.1:14000","managementListenAddress":"127.0.0.1:15000","certificate":"/tmp/pebble/cert.pem","privateKey":"/tmp/pebble/key.pem","httpPort":5002,"tlsPort":5001,"ocspResponderURL":"","externalAccountBindingRequired":false}}' > config.json
+          nohup pebble-challtestsrv -defaultIPv4 127.0.0.1 -defaultIPv6 "" -http01 "" -https01 "" -tlsalpn01 "" -dns01 127.0.0.1:8053 -management 127.0.0.1:8055 > cts.log 2>&1 &
+          PEBBLE_VA_NOSLEEP=1 PEBBLE_WFE_NONCEREJECT=0 nohup pebble -config /tmp/pebble/config.json -dnsserver 127.0.0.1:8053 > pebble.log 2>&1 &
+          sleep 2
+          echo "OPENHOST_PEBBLE_DIRECTORY=https://127.0.0.1:14000/dir" >> "$GITHUB_ENV"
+      - run: dotnet build -c Release
+      - run: dotnet test -c Release --no-build
+
+  # Runs the Windows providers against real IIS, IIS FTP and (when the image has it) SQL Server LocalDB.
+  windows-integration:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: openhost
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Install IIS and FTP
+        shell: pwsh
+        run: |
+          Install-WindowsFeature Web-Server, Web-Ftp-Server, Web-Ftp-Service | Format-Table -AutoSize
+          Start-Service ftpsvc
+      - name: Find SQL Server LocalDB
+        shell: pwsh
+        run: |
+          if ((Get-Command sqllocaldb -ErrorAction SilentlyContinue) -and (Get-Command sqlcmd -ErrorAction SilentlyContinue)) {
+            sqllocaldb start MSSQLLocalDB
+            "OPENHOST_MSSQL_SERVER=(localdb)\MSSQLLocalDB" >> $env:GITHUB_ENV
+          } else { Write-Host "No LocalDB/sqlcmd on this image; the SQL Server test will be skipped." }
+      - name: Agent install script sets up the web and db roles
+        shell: pwsh
+        run: |
+          $sql = if ($env:OPENHOST_MSSQL_SERVER) { $env:OPENHOST_MSSQL_SERVER } else { 'localhost' }
+          # The comma-joined form is what users paste after scriptblock::Create.
+          & ./src/OpenHost.Panel/wwwroot/install/agent.ps1 -Role 'web,db' -ConfigureOnly -SqlServer $sql -Email 'ci@example.com' -HostingRoot 'D:\OH Hosting\'
+          $p = Get-Content "$env:ProgramData\OpenHost\Agent\providers.json" -Raw | ConvertFrom-Json
+          $p | ConvertTo-Json -Depth 5
+          if (-not $p.iis.enabled -or -not $p.iisFtp.enabled -or -not $p.msSql.enabled -or $p.letsEncrypt.email -ne 'ci@example.com') { throw 'providers.json is missing a role' }
+          if ($p.os.hostingRoot -ne 'D:\OH Hosting' -or $p.iisFtp.root -ne 'D:\OH Hosting-ftp' -or -not (Test-Path 'D:\OH Hosting')) { throw 'hosting root was not applied' }
+          $bad = $false; try { & ./src/OpenHost.Panel/wwwroot/install/agent.ps1 -Role web -ConfigureOnly -HostingRoot 'C:\Windows\web' } catch { $bad = $true }
+          if (-not $bad) { throw 'a system folder was accepted as hosting root' }
+          if ((Get-WindowsFeature Web-CGI).InstallState -ne 'Installed') { throw 'Web-CGI was not installed' }
+      - name: Install IIS URL Rewrite (for "force HTTPS")
+        shell: pwsh
+        continue-on-error: true
+        run: choco install urlrewrite -y --no-progress
+      - uses: actions/setup-go@v5
+        with:
+          go-version: 'stable'
+          cache: false
+      - name: Install Pebble (Let's Encrypt test CA)
+        shell: pwsh
+        run: |
+          $v = 'v2.10.3'
+          go install "github.com/letsencrypt/pebble/v2/cmd/pebble@$v"
+          go install "github.com/letsencrypt/pebble/v2/cmd/pebble-challtestsrv@$v"
+          $src = Join-Path (go env GOMODCACHE) "github.com\letsencrypt\pebble\v2@$v"
+          @{ pebble = @{ listenAddress = '127.0.0.1:14000'; managementListenAddress = '127.0.0.1:15000'
+              certificate = "$src\test\certs\localhost\cert.pem"; privateKey = "$src\test\certs\localhost\key.pem"
+              httpPort = 80; tlsPort = 5001; ocspResponderURL = ''; externalAccountBindingRequired = $false } } |
+            ConvertTo-Json -Depth 3 | Set-Content "$env:RUNNER_TEMP\pebble.json"
+          "PEBBLE_BIN=$(Join-Path (go env GOPATH) 'bin')" >> $env:GITHUB_ENV
+      - run: dotnet build -c Release
+      - name: Windows integration tests (Pebble validates HTTP-01 against IIS on port 80)
+        shell: pwsh
+        env:
+          OPENHOST_WINDOWS_INTEGRATION: '1'
+          OPENHOST_PEBBLE_DIRECTORY: https://127.0.0.1:14000/dir
+          PEBBLE_VA_NOSLEEP: '1'
+          PEBBLE_WFE_NONCEREJECT: '0'
+        run: |
+          # Started in this step: processes a step leaves behind are stopped when it ends.
+          Start-Process "$env:PEBBLE_BIN\pebble-challtestsrv.exe" -ArgumentList '-defaultIPv4 127.0.0.1 -defaultIPv6 "" -http01 "" -https01 "" -tlsalpn01 "" -doh "" -dnsserver 127.0.0.1:8053 -management 127.0.0.1:8055' -RedirectStandardOutput "$env:RUNNER_TEMP\cts.log" -RedirectStandardError "$env:RUNNER_TEMP\cts.err"
+          Start-Process "$env:PEBBLE_BIN\pebble.exe" -ArgumentList "-config $env:RUNNER_TEMP\pebble.json -dnsserver 127.0.0.1:8053" -RedirectStandardOutput "$env:RUNNER_TEMP\pebble.log" -RedirectStandardError "$env:RUNNER_TEMP\pebble.err"
+          Start-Sleep 3
+          foreach ($p in 'pebble', 'pebble-challtestsrv') {
+            if (-not (Get-Process $p -ErrorAction SilentlyContinue)) { Get-Content "$env:RUNNER_TEMP\*.log", "$env:RUNNER_TEMP\*.err"; throw "$p is not running" }
+          }
+          dotnet test -c Release --no-build --filter "FullyQualifiedName~WindowsIntegrationTests" --logger "console;verbosity=normal"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Pebble logs
+        if: always()
+        shell: pwsh
+        run: Get-Content "$env:RUNNER_TEMP\pebble.log", "$env:RUNNER_TEMP\pebble.err", "$env:RUNNER_TEMP\cts.log", "$env:RUNNER_TEMP\cts.err" -ErrorAction SilentlyContinue | Select-Object -Last 80
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: openhost/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npm run build

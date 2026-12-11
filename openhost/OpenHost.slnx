@@ -1,0 +1,13 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/OpenHost.Agent/OpenHost.Agent.csproj" />
+    <Project Path="src/OpenHost.Contracts/OpenHost.Contracts.csproj" />
+    <Project Path="src/OpenHost.Panel/OpenHost.Panel.csproj" />
+    <Project Path="src/OpenHost.Providers.Abstractions/OpenHost.Providers.Abstractions.csproj" />
+    <Project Path="src/OpenHost.Providers.Linux/OpenHost.Providers.Linux.csproj" />
+    <Project Path="src/OpenHost.Providers.Windows/OpenHost.Providers.Windows.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/OpenHost.Tests/OpenHost.Tests.csproj" />
+  </Folder>
+</Solution>

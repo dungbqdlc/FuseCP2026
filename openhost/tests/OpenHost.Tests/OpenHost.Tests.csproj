@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\OpenHost.Panel\OpenHost.Panel.csproj" />
+    <ProjectReference Include="..\..\src\OpenHost.Agent\OpenHost.Agent.csproj" />
+    <ProjectReference Include="..\..\src\OpenHost.Providers.Linux\OpenHost.Providers.Linux.csproj" />
+    <ProjectReference Include="..\..\src\OpenHost.Providers.Windows\OpenHost.Providers.Windows.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+</Project>
