@@ -2,9 +2,7 @@ name: OpenHost
 
 on:
   push:
-    paths: ['openhost/**', '.github/workflows/openhost.yml']
   pull_request:
-    paths: ['openhost/**', '.github/workflows/openhost.yml']
 
 jobs:
   dotnet:
@@ -13,9 +11,6 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        working-directory: openhost
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -38,9 +33,6 @@ jobs:
   # Runs the Windows providers against real IIS, IIS FTP and (when the image has it) SQL Server LocalDB.
   windows-integration:
     runs-on: windows-latest
-    defaults:
-      run:
-        working-directory: openhost
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -118,7 +110,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: openhost/web
+        working-directory: web
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

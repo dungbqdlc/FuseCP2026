@@ -1,9 +1,0 @@
-<?xml version='1.0' encoding='utf-8'?>
-<SettingsFile xmlns="http://schemas.microsoft.com/VisualStudio/2004/01/settings" CurrentProfile="(Default)" GeneratedClassNamespace="FuseCP.Installer.Core.Properties" GeneratedClassName="Settings">
-  <Profiles />
-  <Settings>
-    <Setting Name="FuseCP_Installer_Core_InstallerService_InstallerService" Type="(Web Service URL)" Scope="Application">
-      <Value Profile="(Default)">http://installer.fusecp.com/Services/InstallerService-1.0.asmx</Value>
-    </Setting>
-  </Settings>
-</SettingsFile>

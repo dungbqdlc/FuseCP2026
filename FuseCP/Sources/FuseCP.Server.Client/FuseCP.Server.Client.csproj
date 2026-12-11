@@ -1,3 +1,0 @@
-<Project>
-    <Import Project="..\FuseCP.Server\WebServices\FuseCP.Build\FuseCP.Server.Client.csproj" />
-</Project>
